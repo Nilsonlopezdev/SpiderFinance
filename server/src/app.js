@@ -4,7 +4,10 @@ import helmet from "helmet";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import bcrypt from "bcryptjs";
+import { EventEmitter } from "node:events";
+import { fileURLToPath } from "node:url";
 import { createTokens } from "./tokens.js";
+import { mountAdmin } from "./admin.js";
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 // Hash de relleno: si el correo no existe igual comparamos, para que la respuesta tarde lo mismo.
@@ -18,14 +21,26 @@ const fail = (status, message, extra) => { throw new HttpError(status, message, 
 // Express 4 no captura errores de funciones async: este envoltorio los pasa al manejador final.
 const h = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-const publicUser = u => ({
+const publicUser = (u, admin = false) => ({
   id: Number(u.id), email: u.email, nombre: u.nombre,
-  tienePassword: !!u.password_hash, google: !!u.google_sub, apple: !!u.apple_sub,
+  tienePassword: !!u.password_hash, google: !!u.google_sub, apple: !!u.apple_sub, ...(admin ? { admin: true } : {}),
 });
 
-export function createApp({ repo, config, verifyGoogle = null, verifyApple = null, logger = console }) {
+export function createApp({ repo, config, verifyGoogle = null, verifyApple = null, sendMail = null, logger = console }) {
   const tokens = createTokens({ repo, secret: config.jwtSecret });
   const app = express();
+  const bus = new EventEmitter();          // avisa al panel en vivo de cada evento
+  bus.setMaxListeners(50);
+  const isAdmin = u => config.adminEmails.includes(u.email);
+  const pub = u => publicUser(u, isAdmin(u));
+
+  /** Registra un evento de uso y lo transmite al panel en vivo. Nunca rompe la petición si falla. */
+  async function track(user, tipo, detalle = "") {
+    try {
+      const e = await repo.logEvent(user ? user.id : null, tipo, detalle);
+      bus.emit("evento", { ...e, id: Number(e.id), usuario_id: e.usuario_id && Number(e.usuario_id), nombre: user?.nombre || "", email: user?.email || "" });
+    } catch (err) { logger.error?.(err); }
+  }
 
   app.disable("x-powered-by");
   app.set("trust proxy", "loopback"); // detrás de Nginx o cloudflared en la misma máquina
@@ -45,9 +60,12 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   });
 
   /* ---------- utilidades ---------- */
-  const session = async (res, user, status = 200) => {
+  const BLOCKED = "Tu cuenta está bloqueada. Escribe a soporte si crees que es un error.";
+  const session = async (res, user, status = 200, how = "correo") => {
+    if (user.bloqueado) fail(403, BLOCKED, { codigo: "bloqueado" });
     const pair = await tokens.issue(user.id);
-    res.status(status).json({ ...pair, usuario: publicUser(user) });
+    await track(user, status === 201 ? "registro" : "login", how);
+    res.status(status).json({ ...pair, usuario: pub(user) });
   };
 
   const requireAuth = h(async (req, _res, next) => {
@@ -56,6 +74,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     if (!id) fail(401, "Tu sesión expiró. Vuelve a iniciar sesión.");
     const user = await repo.userById(id);
     if (!user) fail(401, "La cuenta ya no existe.");
+    if (user.bloqueado) fail(403, BLOCKED, { codigo: "bloqueado" });
     req.user = user;
     next();
   });
@@ -87,7 +106,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
         created = true;
       }
     }
-    await session(res, user, created ? 201 : 200);
+    await session(res, user, created ? 201 : 200, provider);
   }
 
   /* ---------- rutas públicas ---------- */
@@ -122,7 +141,8 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     if (!r) fail(401, "Tu sesión expiró. Vuelve a iniciar sesión.");
     const user = await repo.userById(r.usuarioId);
     if (!user) fail(401, "La cuenta ya no existe.");
-    res.json({ access: r.access, refresh: r.refresh, usuario: publicUser(user) });
+    if (user.bloqueado) { await repo.deleteSessionsOf(user.id); fail(403, BLOCKED, { codigo: "bloqueado" }); }
+    res.json({ access: r.access, refresh: r.refresh, usuario: pub(user) });
   }));
 
   app.post("/api/auth/logout", h(async (req, res) => {
@@ -131,7 +151,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   }));
 
   /* ---------- rutas con sesión ---------- */
-  app.get("/api/cuenta", requireAuth, (req, res) => res.json({ usuario: publicUser(req.user) }));
+  app.get("/api/cuenta", requireAuth, (req, res) => res.json({ usuario: pub(req.user) }));
 
   app.delete("/api/cuenta", requireAuth, h(async (req, res) => {
     if (req.body?.confirmacion !== "ELIMINAR") fail(400, "Escribe ELIMINAR para confirmar.");
@@ -139,7 +159,8 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
       const ok = await bcrypt.compare(String(req.body?.password || ""), req.user.password_hash);
       if (!ok) fail(401, "La contraseña no es correcta.");
     }
-    await repo.deleteUser(req.user.id); // borra también sesiones y datos (ON DELETE CASCADE)
+    await repo.deleteUser(req.user.id); // borra también sesiones, datos y eventos (ON DELETE CASCADE)
+    await track(null, "cuenta_eliminada");
     logger.info?.(`Cuenta ${req.user.id} eliminada por su dueño.`);
     res.status(204).end();
   }));
@@ -160,20 +181,36 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
       const row = await repo.getData(req.user.id);
       fail(409, "Tus datos cambiaron en otro dispositivo.", { datos: row?.datos ?? null, version: row?.version ?? 0 });
     }
+    await track(req.user, "guardar");
     res.json({ version: nueva });
   }));
 
-  /* ---------- administrador: solo conteos ---------- */
-  app.get("/api/admin/resumen", requireAuth, h(async (req, res) => {
-    if (!config.adminEmails.includes(req.user.email)) fail(403, "No tienes permiso.");
-    res.json(await repo.stats());
+  /* La app envía en lote qué pantallas se usan. Solo se aceptan tipos y pantallas conocidos. */
+  const PANTALLAS = new Set(["inicio", "ingresos", "obligaciones", "historial", "mas", "rachas", "proyeccion", "objetivos", "juego", "ajustes"]);
+  app.post("/api/eventos", requireAuth, h(async (req, res) => {
+    const lista = Array.isArray(req.body?.eventos) ? req.body.eventos.slice(0, 50) : [];
+    for (const e of lista) {
+      if (e?.tipo === "abrir") await track(req.user, "abrir");
+      else if (e?.tipo === "pantalla" && PANTALLAS.has(e.detalle)) await track(req.user, "pantalla", e.detalle);
+    }
+    res.status(204).end();
   }));
+
+  app.get("/api/avisos", requireAuth, h(async (_req, res) => {
+    const avisos = await repo.listAvisos(true);
+    res.json({ avisos: avisos.map(a => ({ id: Number(a.id), titulo: a.titulo, mensaje: a.mensaje, creado_en: a.creado_en })) });
+  }));
+
+  /* ---------- administrador ---------- */
+  mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger });
+  app.use("/admin", express.static(fileURLToPath(new URL("../admin/", import.meta.url)), { index: "index.html", maxAge: "1h" }));
 
   /* ---------- errores ---------- */
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "Ruta no encontrada.")));
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
+    if (err.status === 403) return res.status(403).json({ error: "No tienes permiso." });
     if (err.type === "entity.parse.failed") return res.status(400).json({ error: "JSON inválido." });
     if (err.type === "entity.too.large") return res.status(413).json({ error: "La petición es demasiado grande." });
     logger.error?.(err);

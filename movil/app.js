@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -87,6 +87,37 @@ async function pull() {
 }
 window.addEventListener("online", () => { pull(); });
 
+/* ---------- uso de la app y avisos ----------
+   Se envía qué secciones se abren (sin montos ni textos) para mejorar la app. Ver política de privacidad. */
+let evq = [];
+function trackEvent(tipo, detalle) { if (ACC.enabled && ACC.user) evq.push(detalle ? { tipo, detalle } : { tipo }); }
+async function flushEvents() {
+  if (!evq.length || !ACC.user) return;
+  const lote = evq.splice(0, 50);
+  try { await ACC.sendEvents(lote); } catch (e) { if (e.status === 0) evq = lote.concat(evq).slice(0, 200); }
+}
+setInterval(flushEvents, 15000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") flushEvents();
+  else if (ACC.user) { trackEvent("abrir"); pull().then(loadAvisos); }
+});
+setInterval(() => { if (document.visibilityState === "visible") loadAvisos(); }, 5 * 60e3);
+
+let avisos = [];
+const CLOSED_KEY = "spiderfinance.avisos.cerrados";
+async function loadAvisos() {
+  if (!ACC.enabled || !ACC.user) return;
+  try {
+    const closed = new Set(ls.get(CLOSED_KEY) || []);
+    avisos = (await ACC.getAvisos()).avisos.filter(a => !closed.has(a.id));
+    if (st.page === "inicio") rerender();
+  } catch (e) {}
+}
+function avisosHtml() {
+  return avisos.map(a => `<div class="card notice" role="status"><div class="row"><div class="sp"><b>${esc(a.titulo)}</b><p>${esc(a.mensaje)}</p></div>
+    <button class="x" data-act="aviso-cerrar" data-id="${a.id}" aria-label="Cerrar aviso">✕</button></div></div>`).join("");
+}
+
 const S = () => db.settings;
 
 /* ---------- utilidades ---------- */
@@ -139,7 +170,8 @@ const img = (n, cls = "", alt = "") => `<img src="assets/${n}.webp" class="${cls
 function setHash(p) { if (location.hash !== "#/" + p) location.hash = "#/" + p; else render(); }
 function route() {
   const p = (location.hash.replace("#/", "") || "inicio");
-  st.page = needsLogin() ? "auth" : (p in PAGES && p !== "auth" ? p : "inicio"); st.form = null; st.confirm = null; render(); window.scrollTo(0, 0); }
+  st.page = needsLogin() ? "auth" : (p in PAGES && p !== "auth" ? p : "inicio");
+  if (st.page !== "auth") trackEvent("pantalla", st.page); st.form = null; st.confirm = null; render(); window.scrollTo(0, 0); }
 
 /* ---------- vistas ---------- */
 function secTitle(title, sub, art) {
@@ -157,7 +189,7 @@ function viewInicio() {
   const cap = { POSITIVO: ["+" + money(d.result), "Te sobró dinero"], NEGATIVO: ["-" + money(Math.abs(d.result)), "Te faltó dinero"], NEUTRO: [money(0), "Estás al ras"], "SIN DATOS": [money(0), "Sin datos aún"] }[state];
   const [sState, sCount] = streakInfo(), days = streakDays(sCount), found = alertsOf(d, ratio);
   const R = 88, CIRC = 2 * Math.PI * R;
-  return `<section class="page">
+  return `<section class="page">${avisosHtml()}
   <div class="hero" style="--c:${accent}">
     <svg class="ring" viewBox="0 0 200 200"><circle class="ring-track" cx="100" cy="100" r="${R}"/>
       <circle class="ring-prog" cx="100" cy="100" r="${R}" transform="rotate(-90 100 100)" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC}" data-ring="${ratio}" data-circ="${CIRC}"/></svg>
@@ -344,7 +376,7 @@ function viewAuth() {
     <div class="pass"><input class="field" id="a-pass" type="password" autocomplete="${reg ? "new-password" : "current-password"}" minlength="8" maxlength="128" required>
       <button type="button" class="eye" data-act="toggle-pass" aria-label="Mostrar contraseña">${ico("eye")}</button></div>
     ${reg ? `<div class="small muted">Mínimo 8 caracteres.</div>` : ""}
-    <div class="err" id="a-err" role="alert"></div>
+    <div class="err" id="a-err" role="alert">${esc(st.authNotice || "")}</div>
     <button class="btn block" type="submit" ${busy ? "disabled" : ""}>${busy ? "Un momento…" : reg ? "Crear cuenta" : "Iniciar sesión"}</button>
   </form>
   ${ACC.googleClientId || isNative() ? `<div class="or"><span>o</span></div>
@@ -368,13 +400,14 @@ function mountGoogleButton() {
 }
 
 async function authRun(fn) {
-  st.busy = true; render();
+  st.busy = true; st.authNotice = ""; render();
   try {
     await fn();
     st.busy = false;
     loadLocal();
     setHash("inicio");
-    pull();
+    trackEvent("abrir");
+    pull().then(loadAvisos);
   } catch (e) {
     st.busy = false; render();
     const err = $("#a-err"); if (err) err.textContent = e.message;
@@ -488,7 +521,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, kind = b.dataset.kind, id = Number(b.dataset.id);
   switch (a) {
     case "go": setHash(b.dataset.to); break;
-    case "auth-mode": st.authMode = b.dataset.mode; render(); break;
+    case "auth-mode": st.authMode = b.dataset.mode; st.authNotice = ""; render(); break;
     case "toggle-pass": { const p = $("#a-pass"); p.type = p.type === "password" ? "text" : "password"; b.setAttribute("aria-label", p.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"); break; }
     case "google-native": { const err = $("#a-err"); if (err) err.textContent = "Google en la app instalada aún no está configurado (ver README, sección Tiendas)."; break; }
     case "month-prev": st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
@@ -517,6 +550,9 @@ document.addEventListener("click", async e => {
       if (!(v > 0)) { $("#f-err").textContent = "Escribe un valor mayor que cero."; break; }
       C_.contribute(db, id, v); save(); st.form = null; rerender(); break; }
     case "goal-delete": C_.removeGoal(db, id); save(); st.form = null; rerender(); break;
+    case "aviso-cerrar": {
+      const closed = ls.get(CLOSED_KEY) || []; closed.push(id); ls.set(CLOSED_KEY, closed.slice(-100));
+      avisos = avisos.filter(a => a.id !== id); rerender(); break; }
     case "quiz": {
       const ok = parseAmount($("#q-ans").value) === 250000, m = $("#q-msg");
       m.style.color = ok ? C.green : C.red; m.textContent = ok ? "¡Correcto! Te quedan $250.000." : "Inténtalo de nuevo."; break; }
@@ -581,7 +617,8 @@ function signOut() {
 function signedOut() {
   clearTimeout(sync.timer);
   Object.assign(sync, { version: 0, dirty: false, state: "ok" });
-  db = C_.blank(); st.confirm = null; st.authMode = "login";
+  db = C_.blank(); st.confirm = null; st.authMode = "login"; avisos = []; evq = [];
+  st.authNotice = ACC.takeNotice(); // p. ej. "Tu cuenta está bloqueada…"
   setHash("auth");
   route();
 }
@@ -593,5 +630,6 @@ if ("serviceWorker" in navigator && !isNative()) window.addEventListener("load",
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 st.authMode = "login";
 loadLocal();
+trackEvent("abrir");
 route();
-pull();
+pull().then(loadAvisos);

@@ -58,16 +58,43 @@ export function createRepo(pool) {
       return row ? row.version : null;
     },
 
-    /* ---------- estadísticas para el administrador (solo conteos, nunca datos de nadie) ---------- */
-    async stats() {
-      const n = async sql => Number((await one(sql)).n);
-      return {
-        usuarios: await n("SELECT count(*) AS n FROM usuarios"),
-        nuevos7dias: await n("SELECT count(*) AS n FROM usuarios WHERE creado_en > now() - interval '7 days'"),
-        activosHoy: await n("SELECT count(*) AS n FROM usuarios WHERE ultimo_acceso > now() - interval '1 day'"),
-        conGoogle: await n("SELECT count(*) AS n FROM usuarios WHERE google_sub IS NOT NULL"),
-        conApple: await n("SELECT count(*) AS n FROM usuarios WHERE apple_sub IS NOT NULL"),
-      };
+    /* ---------- eventos de uso ---------- */
+    logEvent: (usuarioId, tipo, detalle = "") =>
+      one("INSERT INTO eventos (usuario_id, tipo, detalle) VALUES ($1, $2, $3) RETURNING id, usuario_id, tipo, detalle, creado_en",
+        [usuarioId, tipo, String(detalle).slice(0, 60)]),
+    eventsSince: since =>
+      pool.query("SELECT usuario_id, tipo, detalle, creado_en FROM eventos WHERE creado_en >= $1 ORDER BY creado_en", [since]).then(r => r.rows),
+    eventsOf: (usuarioId, limit = 60) =>
+      pool.query("SELECT tipo, detalle, creado_en FROM eventos WHERE usuario_id = $1 ORDER BY creado_en DESC LIMIT $2", [usuarioId, limit]).then(r => r.rows),
+    deleteOldEvents: () => pool.query("DELETE FROM eventos WHERE creado_en < now() - interval '180 days'"),
+
+    /* ---------- administración de usuarios ---------- */
+    async listUsers({ q = "", limit = 50, offset = 0 } = {}) {
+      const like = "%" + q.toLowerCase().replace(/[%_\\]/g, "") + "%";
+      const where = "WHERE lower(email) LIKE $1 OR lower(nombre) LIKE $1";
+      const rows = (await pool.query(
+        `SELECT id, nombre, email, creado_en, ultimo_acceso, bloqueado, password_hash IS NOT NULL AS con_password,
+                google_sub IS NOT NULL AS google, apple_sub IS NOT NULL AS apple
+         FROM usuarios ${where} ORDER BY creado_en DESC LIMIT $2 OFFSET $3`, [like, limit, offset])).rows;
+      const total = Number((await one(`SELECT count(*) AS n FROM usuarios ${where}`, [like])).n);
+      return { rows, total };
     },
+    allUsersBasic: () => pool.query("SELECT id, email, nombre, creado_en, bloqueado, google_sub IS NOT NULL AS google, apple_sub IS NOT NULL AS apple FROM usuarios").then(r => r.rows),
+    setBlocked: (id, bloqueado) => one("UPDATE usuarios SET bloqueado = $2 WHERE id = $1 RETURNING *", [id, bloqueado]),
+    sessionsCount: async id => Number((await one("SELECT count(*) AS n FROM sesiones WHERE usuario_id = $1 AND expira_en > now()", [id])).n),
+    deleteSessionsOf: id => pool.query("DELETE FROM sesiones WHERE usuario_id = $1", [id]),
+    async emailsOf(ids) {
+      const wanted = new Set(ids.map(Number));
+      const rows = (await pool.query("SELECT id, email, nombre FROM usuarios WHERE bloqueado = false")).rows;
+      return rows.filter(r => wanted.has(Number(r.id)));
+    },
+    allActiveEmails: () => pool.query("SELECT id, email, nombre FROM usuarios WHERE bloqueado = false").then(r => r.rows),
+
+    /* ---------- avisos ---------- */
+    listAvisos: (soloActivos = false) =>
+      pool.query(`SELECT id, titulo, mensaje, activo, creado_en FROM avisos ${soloActivos ? "WHERE activo = true" : ""} ORDER BY creado_en DESC LIMIT 50`).then(r => r.rows),
+    createAviso: (titulo, mensaje) => one("INSERT INTO avisos (titulo, mensaje) VALUES ($1, $2) RETURNING *", [titulo, mensaje]),
+    setAvisoActivo: (id, activo) => one("UPDATE avisos SET activo = $2 WHERE id = $1 RETURNING *", [id, activo]),
+    deleteAviso: id => pool.query("DELETE FROM avisos WHERE id = $1", [id]),
   };
 }
