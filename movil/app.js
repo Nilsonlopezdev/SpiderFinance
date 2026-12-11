@@ -1,118 +1,124 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "1.1.0";
-const KEY = "spiderfinance.v1";
-const DEFAULTS = { currency: "$", alert_threshold: 90, animations: true };
+const VERSION = "2.0.0";
+const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const ABBR = ["ene.","feb.","mar.","abr.","may.","jun.","jul.","ago.","sep.","oct.","nov.","dic."];
 const C = { red:"#FF3347", green:"#45E39A", blue:"#73A7FF", amber:"#FFB84D" };
+const LOCAL_KEY = "spiderfinance.v1";            // modo local (sin servidor)
+const userKey = u => "spiderfinance.v2.u" + u.id; // copia local de cada cuenta
 
-/* ---------- almacenamiento ---------- */
-const blank = () => ({ seq: 1, rec: { income: [], obligation: [] }, one: { income: [], obligation: [] }, goals: [], settings: { ...DEFAULTS } });
-let mem = null;
-function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) { const d = JSON.parse(raw); return { ...blank(), ...d, settings: { ...DEFAULTS, ...(d.settings || {}) } }; }
-  } catch (e) { /* sin almacenamiento: se usa memoria */ }
-  return mem || blank();
+/* ---------- almacenamiento y sincronización ----------
+   La app siempre trabaja sobre una copia local (funciona sin internet).
+   Con cuenta, cada cambio se marca como pendiente y se envía al servidor. */
+const ls = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+};
+const sync = { version: 0, dirty: false, state: "ok", pushing: false, timer: null };
+let db = C_.blank();
+
+function loadLocal() {
+  const u = ACC.user;
+  if (ACC.enabled && u) {
+    const saved = ls.get(userKey(u)) || {};
+    db = C_.normalize(saved.data);
+    sync.version = saved.version || 0;
+    sync.dirty = !!saved.dirty;
+  } else {
+    db = C_.normalize(ls.get(LOCAL_KEY));
+  }
 }
-let db = load();
-function save() { mem = db; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} }
-const nid = () => db.seq++;
+function persist() {
+  const u = ACC.user;
+  if (ACC.enabled && u) ls.set(userKey(u), { data: db, version: sync.version, dirty: sync.dirty });
+  else ls.set(LOCAL_KEY, db);
+}
+function save() {
+  if (ACC.enabled && ACC.user) { sync.dirty = true; schedulePush(); }
+  persist();
+}
+function schedulePush(delay = 700) { clearTimeout(sync.timer); sync.timer = setTimeout(push, delay); }
+
+async function push() {
+  if (!ACC.enabled || !ACC.user || !sync.dirty || sync.pushing) return;
+  sync.pushing = true;
+  const sent = JSON.stringify(db);
+  try {
+    const r = await ACC.putData(JSON.parse(sent), sync.version);
+    sync.version = r.version;
+    if (JSON.stringify(db) === sent) sync.dirty = false; else schedulePush();
+    sync.state = "ok";
+  } catch (e) {
+    if (e.status === 409) {
+      db = C_.normalize(e.data.datos); sync.version = e.data.version || 0; sync.dirty = false; sync.state = "ok";
+      toast("Se cargaron los cambios hechos en otro dispositivo.");
+      rerender();
+    } else sync.state = e.status === 0 ? "offline" : "error";
+  } finally {
+    sync.pushing = false;
+    if (ACC.user) persist();
+    paintSync();
+  }
+}
+
+/** Trae lo último del servidor al abrir la app o al recuperar internet. */
+async function pull() {
+  if (!ACC.enabled || !ACC.user) return;
+  try {
+    const r = await ACC.getData();
+    if (r.version === 0) {
+      // Cuenta nueva: si este teléfono tenía datos del modo local, se suben a la cuenta.
+      const old = C_.normalize(ls.get(LOCAL_KEY));
+      if (!C_.hasRecords(db) && C_.hasRecords(old)) { db = old; ls.del(LOCAL_KEY); }
+      if (C_.hasRecords(db)) { sync.dirty = true; sync.version = 0; persist(); await push(); }
+    } else if (r.version !== sync.version) {
+      if (sync.dirty) await push();             // si hay choque, push resuelve con lo del servidor
+      else { db = C_.normalize(r.datos); sync.version = r.version; persist(); }
+    } else if (sync.dirty) await push();
+    sync.state = "ok";
+  } catch (e) {
+    sync.state = e.status === 0 ? "offline" : e.status === 401 ? sync.state : "error";
+  }
+  paintSync();
+  rerender();
+}
+window.addEventListener("online", () => { pull(); });
+
 const S = () => db.settings;
 
 /* ---------- utilidades ---------- */
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
-function money(v) {
-  const sym = S().currency, sep = /[A-Za-z]$/.test(sym) ? " " : "";
-  const sign = Math.round(v) < 0 ? "-" : "";
-  return sign + sym + sep + Math.abs(Math.round(v)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-}
-const parseAmount = t => { const n = parseFloat(String(t).replace(/\./g, "").replace(",", ".")); return Number.isFinite(n) ? n : NaN; };
-const mk = (y, m) => `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}`;
-const parts = k => k.split("-").map(Number);
-const nextM = k => { const [y, m] = parts(k); return m === 12 ? mk(y + 1, 1) : mk(y, m + 1); };
-const prevM = k => { const [y, m] = parts(k); return m === 1 ? mk(y - 1, 12) : mk(y, m - 1); };
+const money = v => C_.money(v, S().currency);
+const parseAmount = C_.parseAmount;
+const { nextM, prevM, parts } = C_;
 const label = k => { const [y, m] = parts(k); return `${MONTHS[m - 1]} ${y}`; };
 const today = () => new Date();
-const nowKey = () => mk(today().getFullYear(), today().getMonth() + 1);
-const isoDate = () => { const d = today(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+const nowKey = () => C_.keyOf(today());
+const isoDate = () => C_.isoDate(today());
 
-/* ---------- datos (equivalente a database.py) ---------- */
-function activeRecurring(kind, month) {
-  const out = [];
-  for (const r of db.rec[kind]) {
-    if (r.start > month || (r.end && r.end < month)) continue;
-    const v = r.versions.find(v => v.from <= month && (!v.to || v.to >= month));
-    if (v) out.push({ id: r.id, concept: v.concept, amount: v.amount });
-  }
-  return out;
-}
-function monthData(month) {
-  const fixed = activeRecurring("income", month), recurring = activeRecurring("obligation", month);
-  const extras = db.one.income.filter(x => x.month === month).sort((a, b) => b.id - a.id);
-  const oneoffs = db.one.obligation.filter(x => x.month === month).sort((a, b) => b.id - a.id);
-  const sum = a => a.reduce((t, x) => t + x.amount, 0);
-  const fixed_total = sum(fixed), extra_total = sum(extras), rec_total = sum(recurring), one_total = sum(oneoffs);
-  const income = fixed_total + extra_total, obligations = rec_total + one_total;
-  return { fixed, extras, recurring, oneoffs, fixed_total, extra_total, rec_total, one_total, income, obligations, result: income - obligations };
-}
-function addRecurring(kind, concept, amount, start, duration) {
-  let end = null;
-  if (duration) { const [y, m] = parts(start); const t = y * 12 + m - 1 + duration - 1; end = mk(Math.floor(t / 12), t % 12 + 1); }
-  db.rec[kind].push({ id: nid(), start, end, versions: [{ concept, amount, from: start, to: end }] });
-  save();
-}
-function addMonthly(kind, month, concept, amount) { db.one[kind].push({ id: nid(), month, concept, amount, date: isoDate() }); save(); }
-function editRecurring(kind, id, concept, amount, effective) {
-  const r = db.rec[kind].find(x => x.id === id); if (!r) return;
-  r.versions.forEach(v => { if (!v.to) v.to = prevM(effective); });
-  r.versions.push({ concept, amount, from: effective, to: null });
-  save();
-}
-function deactivateRecurring(kind, id, effective) {
-  const r = db.rec[kind].find(x => x.id === id); if (!r) return;
-  r.versions.forEach(v => { if (!v.to) v.to = prevM(effective); });
-  save();
-}
-function deleteMonthly(kind, id) { db.one[kind] = db.one[kind].filter(x => x.id !== id); save(); }
-function history(n = 18) {
-  const out = []; let k = nowKey();
-  for (let i = 0; i < n; i++) { const d = monthData(k); out.push([k, d.income, d.obligations, d.result]); k = prevM(k); }
-  return out.reverse();
-}
+/* ---------- atajos a la lógica (core.js) ---------- */
+const monthData = month => C_.monthData(db, month);
+const activeRecurring = (kind, month) => C_.activeRecurring(db, kind, month);
+const history = (n = 18) => C_.history(db, nowKey(), n);
+const status = C_.status, ratioOf = C_.ratioOf;
+const streakInfo = () => C_.streakInfo(db, nowKey());
+const streakDays = count => C_.streakDays(count, today());
+const alertsOf = (d, ratio) => C_.alertsOf(d, ratio, S().alert_threshold);
 
-/* ---------- finanzas (equivalente a finance.py) ---------- */
-const status = r => r > 0.005 ? "POSITIVO" : r < -0.005 ? "NEGATIVO" : "NEUTRO";
-const ratioOf = d => d.income <= 0 ? (d.obligations > 0 ? 1 : 0) : Math.min(d.obligations / d.income, 1);
-function streakInfo() {
-  let cur = null, count = 0;
-  for (const [, inc, obl, res] of history(36).reverse()) {
-    if (!inc && !obl) break;
-    const st = status(res);
-    if (cur === null) { cur = st; count = 1; } else if (st === cur) count++; else break;
-  }
-  return [cur || "SIN DATOS", count];
-}
-function streakDays(count) {
-  if (count < 3) return 0;
-  const t = today(), total = t.getFullYear() * 12 + t.getMonth() - (count - 1);
-  const start = new Date(Math.floor(total / 12), total % 12, 1);
-  const t0 = new Date(t.getFullYear(), t.getMonth(), t.getDate());
-  return Math.round((t0 - start) / 864e5) + 1;
-}
-function alertsOf(d, ratio) {
-  const out = [];
-  if (d.result < -0.005) out.push("Tus obligaciones superan tus ingresos en este periodo.");
-  else if (d.income > 0 && ratio >= S().alert_threshold / 100) out.push(`Tus obligaciones ya usan el ${Math.round(ratio * 100)}% de tus ingresos.`);
-  return out;
+let toastTimer = null;
+function toast(text) {
+  let el = $("#toast");
+  if (!el) { el = document.createElement("div"); el.id = "toast"; el.className = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+  el.textContent = text; el.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
 /* ---------- estado de la interfaz ---------- */
 const st = { page: "inicio", month: nowKey(), form: null, confirm: null };
-const PAGES = { inicio: 0, ingresos: 0, obligaciones: 0, historial: 0, mas: 0, rachas: 1, proyeccion: 1, objetivos: 1, juego: 1, ajustes: 1 };
+const PAGES = { auth: 0, inicio: 0, ingresos: 0, obligaciones: 0, historial: 0, mas: 0, rachas: 1, proyeccion: 1, objetivos: 1, juego: 1, ajustes: 1 };
 const WITH_MONTH = new Set(["inicio", "ingresos", "obligaciones", "proyeccion"]);
 const $ = (s, el = document) => el.querySelector(s);
 const IC = {
@@ -124,12 +130,16 @@ const IC = {
   chev: '<path d="M9 6l6 6-6 6"/>', back: '<path d="M15 6l-6 6 6 6"/>',
   flame: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z"/>',
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  google: '<path d="M21 12.2c0-.7-.1-1.3-.2-1.9H12v3.6h5a4.3 4.3 0 0 1-1.9 2.8v2.3h3A9 9 0 0 0 21 12.2z"/><path d="M12 21a8.9 8.9 0 0 0 6.1-2.2l-3-2.3a5.6 5.6 0 0 1-8.3-2.9H3.7v2.4A9 9 0 0 0 12 21z"/><path d="M6.8 13.6a5.4 5.4 0 0 1 0-3.4V7.8H3.7a9 9 0 0 0 0 8.2z"/><path d="M12 6.6a4.9 4.9 0 0 1 3.4 1.3l2.6-2.6A8.7 8.7 0 0 0 12 3a9 9 0 0 0-8.3 4.8l3.1 2.4A5.4 5.4 0 0 1 12 6.6z"/>',
 };
 const ico = n => `<svg viewBox="0 0 24 24">${IC[n]}</svg>`;
 const img = (n, cls = "", alt = "") => `<img src="assets/${n}.webp" class="${cls}" alt="${alt}" decoding="async">`;
 
 function setHash(p) { if (location.hash !== "#/" + p) location.hash = "#/" + p; else render(); }
-function route() { const p = (location.hash.replace("#/", "") || "inicio"); st.page = p in PAGES ? p : "inicio"; st.form = null; st.confirm = null; render(); window.scrollTo(0, 0); }
+function route() {
+  const p = (location.hash.replace("#/", "") || "inicio");
+  st.page = needsLogin() ? "auth" : (p in PAGES && p !== "auth" ? p : "inicio"); st.form = null; st.confirm = null; render(); window.scrollTo(0, 0); }
 
 /* ---------- vistas ---------- */
 function secTitle(title, sub, art) {
@@ -313,31 +323,128 @@ function viewJuego() {
     <button class="btn block" data-act="quiz">Comprobar</button></div></section>`;
 }
 
-let installEvent = null;
+/* ---------- cuenta: iniciar sesión / crear cuenta ---------- */
+const needsLogin = () => ACC.enabled && !ACC.user;
+const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+
+function viewAuth() {
+  const reg = st.authMode === "registro", busy = st.busy;
+  return `<section class="page auth">
+  <div class="auth-hero"><img src="assets/logo.png" alt="" width="84" height="84"><h1>SpiderFinance</h1>
+    <p>${reg ? "Crea tu cuenta para guardar tus finanzas y verlas en cualquier dispositivo." : "Inicia sesión para ver tus finanzas."}</p></div>
+  <div class="seg" role="tablist">
+    <button role="tab" aria-selected="${!reg}" data-act="auth-mode" data-mode="login">Iniciar sesión</button>
+    <button role="tab" aria-selected="${reg}" data-act="auth-mode" data-mode="registro">Crear cuenta</button>
+  </div>
+  <form class="card flat" id="auth-form" novalidate>
+    ${reg ? `<label class="lbl" for="a-name">Nombre</label><input class="field" id="a-name" autocomplete="name" maxlength="80" required>` : ""}
+    <label class="lbl" for="a-email">Correo</label>
+    <input class="field" id="a-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" required>
+    <label class="lbl" for="a-pass">Contraseña</label>
+    <div class="pass"><input class="field" id="a-pass" type="password" autocomplete="${reg ? "new-password" : "current-password"}" minlength="8" maxlength="128" required>
+      <button type="button" class="eye" data-act="toggle-pass" aria-label="Mostrar contraseña">${ico("eye")}</button></div>
+    ${reg ? `<div class="small muted">Mínimo 8 caracteres.</div>` : ""}
+    <div class="err" id="a-err" role="alert"></div>
+    <button class="btn block" type="submit" ${busy ? "disabled" : ""}>${busy ? "Un momento…" : reg ? "Crear cuenta" : "Iniciar sesión"}</button>
+  </form>
+  ${ACC.googleClientId || isNative() ? `<div class="or"><span>o</span></div>
+    ${isNative() ? `<button class="btn block sec2" data-act="google-native">${ico("google")} Continuar con Google</button>` : `<div id="gbtn" class="gbtn"></div>`}` : ""}
+  <p class="legal">${reg ? "Al crear tu cuenta aceptas la" : "Consulta nuestra"} <a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a>.</p>
+  </section>`;
+}
+
+let gisLoading = null;
+function mountGoogleButton() {
+  const el = $("#gbtn"); if (!el || !ACC.googleClientId) return;
+  gisLoading = gisLoading || new Promise((ok, bad) => {
+    const sc = document.createElement("script"); sc.src = "https://accounts.google.com/gsi/client"; sc.async = true;
+    sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc);
+  });
+  gisLoading.then(() => {
+    const target = $("#gbtn"); if (!target || !window.google) return;
+    google.accounts.id.initialize({ client_id: ACC.googleClientId, callback: r => authRun(() => ACC.google(r.credential)) });
+    google.accounts.id.renderButton(target, { theme: "filled_black", size: "large", shape: "pill", text: "continue_with", locale: "es", width: Math.min(360, target.clientWidth || 320) });
+  }).catch(() => { const t = $("#gbtn"); if (t) t.innerHTML = '<div class="small muted center">No se pudo cargar el botón de Google. Revisa tu conexión.</div>'; });
+}
+
+async function authRun(fn) {
+  st.busy = true; render();
+  try {
+    await fn();
+    st.busy = false;
+    loadLocal();
+    setHash("inicio");
+    pull();
+  } catch (e) {
+    st.busy = false; render();
+    const err = $("#a-err"); if (err) err.textContent = e.message;
+  }
+}
+
+/* ---------- ajustes ---------- */
+const SYNC_TXT = { ok: ["Sincronizado", "green"], pendiente: ["Cambios pendientes", "amber"], offline: ["Sin conexión: se enviará al volver", "amber"], error: ["No se pudo sincronizar", "red"] };
+function syncLabel() {
+  const k = sync.dirty && sync.state === "ok" ? "pendiente" : sync.state;
+  return `<span class="${SYNC_TXT[k][1]}" id="sync-state">${SYNC_TXT[k][0]}</span>`;
+}
+function paintSync() { const el = $("#sync-state"); if (el) el.outerHTML = syncLabel(); }
+
+function dangerStep(type, title, text, word, btn, extra = "") {
+  return `<div class="danger-box"><b>${title}</b><p>${text}</p>${extra}
+    ${word ? `<input class="field" id="confirm-word" autocomplete="off" autocapitalize="characters" placeholder="Escribe ${word}" aria-label="Escribe ${word} para confirmar">` : ""}
+    <div class="err" id="d-err" role="alert"></div>
+    <div class="acts"><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="${type}">${btn}</button></div></div>`;
+}
+
 function viewAjustes() {
-  const s = S();
+  const s = S(), u = ACC.user, c = st.confirm && st.confirm.type;
+  const account = ACC.enabled && u ? `<div class="card flat"><h3>Cuenta</h3>
+    <div class="opt"><div><b>${esc(u.nombre || "Sin nombre")}</b><small>${esc(u.email)}${u.google ? " · Google" : ""}${u.apple ? " · Apple" : ""}</small></div></div>
+    <div class="opt"><div><b>Sincronización</b><small>${syncLabel()}</small></div><button class="btn sm sec2" data-act="sync-now">Sincronizar</button></div>
+    ${c === "logout" ? dangerStep("logout-yes", "Hay cambios sin enviar", "Si cierras sesión ahora, los cambios que no se han sincronizado se perderán.", "", "Cerrar sesión igual")
+      : `<div class="acts"><button class="btn sm sec2" data-act="logout">Cerrar sesión</button></div>`}</div>` : "";
+
+  let wipe = `<div class="acts"><button class="btn sm danger" data-act="wipe1">Borrar todos los registros</button></div>`;
+  if (c === "wipe1") wipe = dangerStep("wipe2", "¿Borrar todos los registros?", "Se eliminarán tus ingresos, obligaciones y objetivos" + (u ? " en todos tus dispositivos" : " de este teléfono") + ". Tus ajustes se conservan.", "", "Sí, continuar");
+  if (c === "wipe2") wipe = dangerStep("wipe-yes", "Confirmación final", "Esta acción no se puede deshacer.", "BORRAR", "Borrar todo");
+
+  let del = "";
+  if (ACC.enabled && u) {
+    del = `<div class="acts"><button class="btn sm danger" data-act="del1">Eliminar mi cuenta</button></div>`;
+    if (c === "del1") del = dangerStep("del2", "¿Eliminar tu cuenta?", "Se borrarán tu cuenta y todos tus datos del servidor de forma permanente.", "", "Sí, continuar");
+    if (c === "del2") del = dangerStep("del-yes", "Confirmación final", "No podrás recuperar la cuenta ni sus datos.", "ELIMINAR", "Eliminar cuenta",
+      u.tienePassword ? `<input class="field" id="confirm-pass" type="password" autocomplete="current-password" placeholder="Tu contraseña" aria-label="Tu contraseña">` : "");
+  }
+
   return `<section class="page">${backBtn()}${secTitle("Configuración", "Los cambios se aplican al instante y se guardan solos.", "seccion_ajustes")}
+  ${account}
   <div class="card flat"><h3>Alertas</h3><div class="opt"><div><b>Umbral de alerta</b><small>Avisa cuando las obligaciones llegan a este porcentaje de tus ingresos.</small></div><b class="red" id="thr-val">${s.alert_threshold}%</b></div>
     <input type="range" id="thr" min="50" max="100" step="5" value="${s.alert_threshold}" aria-label="Umbral de alerta"></div>
   <div class="card flat"><h3>Formato</h3><div class="opt"><div><b>Símbolo de moneda</b><small>Ejemplo: ${money(1250000)}</small></div>
-    <select class="field" id="cur" style="width:110px;margin:0">${CURRENCIES.map(c => `<option ${c === s.currency ? "selected" : ""}>${c}</option>`).join("")}</select></div></div>
+    <select class="field" id="cur" style="width:110px;margin:0" aria-label="Símbolo de moneda">${CURRENCIES.map(c => `<option ${c === s.currency ? "selected" : ""}>${c}</option>`).join("")}</select></div></div>
   <div class="card flat"><h3>Comportamiento</h3><div class="opt"><div><b>Animaciones</b><small>Anillo que respira y barras que se llenan.</small></div>
-    <button class="switch" role="switch" aria-checked="${s.animations}" data-act="anim" aria-label="Animaciones"></button></div></div>
-  <div class="card flat install ${installEvent ? "show" : ""}" id="install"><h3>Instalar</h3><div class="opt"><div><b>Agregar a la pantalla de inicio</b><small>Úsala como una app, incluso sin internet.</small></div><button class="btn sm" data-act="install">Instalar</button></div></div>
-  <div class="card flat"><h3>Acerca de</h3><div class="small muted">SpiderFinance v${VERSION}. Tus datos se guardan solo en este teléfono, dentro del navegador. Si borras los datos del sitio, se pierden.</div>
-    ${st.confirm && st.confirm.type === "reset" ? `<div class="acts"><div class="small muted" style="width:100%">¿Volver los ajustes a sus valores originales? Tus registros no se modifican.</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="reset-yes">Sí, restablecer</button></div>`
-    : `<div class="acts"><button class="btn sm sec2" data-act="reset">Restablecer ajustes</button></div>`}</div></section>`;
+    <button class="switch" role="switch" aria-checked="${s.animations}" data-act="anim" aria-label="Animaciones"></button></div>
+    <div class="acts">${c === "reset" ? `<div class="small muted" style="width:100%">¿Volver los ajustes a sus valores originales? Tus registros no se modifican.</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="reset-yes">Sí, restablecer</button>`
+      : `<button class="btn sm sec2" data-act="reset">Restablecer ajustes</button>`}</div></div>
+  <div class="card flat"><h3>Tus datos</h3><div class="small muted">Borra todo para empezar de cero.</div>${wipe}</div>
+  ${del ? `<div class="card flat"><h3>Eliminar cuenta</h3><div class="small muted">Cierra tu cuenta y borra todo lo que guardamos de ti.</div>${del}</div>` : ""}
+  <div class="card flat"><h3>Acerca de</h3><div class="small muted">SpiderFinance v${VERSION}. ${ACC.enabled ? "Tus datos se guardan en este teléfono y en tu cuenta." : "Tus datos se guardan solo en este teléfono. Si borras los datos del sitio, se pierden."}
+    <a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a>.</div></div></section>`;
 }
 
-const VIEWS = { inicio: viewInicio, ingresos: () => viewRecords("income"), obligaciones: () => viewRecords("obligation"), historial: viewHistorial, mas: viewMas, rachas: viewRachas, proyeccion: viewProyeccion, objetivos: viewObjetivos, juego: viewJuego, ajustes: viewAjustes };
+const VIEWS = { auth: viewAuth, inicio: viewInicio, ingresos: () => viewRecords("income"), obligaciones: () => viewRecords("obligation"), historial: viewHistorial, mas: viewMas, rachas: viewRachas, proyeccion: viewProyeccion, objetivos: viewObjetivos, juego: viewJuego, ajustes: viewAjustes };
 const TABS = [["inicio", "Inicio", "home"], ["ingresos", "Ingresos", "income"], ["obligaciones", "Obligaciones", "wallet"], ["historial", "Historial", "clock"], ["mas", "Más", "more"]];
 
 function render() {
+  const auth = st.page === "auth";
   document.body.classList.toggle("noanim", !S().animations);
-  $(".top").classList.toggle("nomonth", !WITH_MONTH.has(st.page));
+  document.body.classList.toggle("is-auth", auth);
+  $(".top").classList.toggle("nomonth", auth || !WITH_MONTH.has(st.page));
+  $(".top").hidden = auth;
   $("#monthLabel").textContent = label(st.month);
   const group = PAGES[st.page] ? "mas" : st.page;
-  $("#tabs").innerHTML = `<div class="tabs-in">${TABS.map(([id, t, i]) => `<button class="tab ${id === group ? "on" : ""}" data-act="go" data-to="${id}" ${id === group ? 'aria-current="page"' : ""}>${ico(i)}<span>${t}</span></button>`).join("")}</div>`;
+  $("#tabs").hidden = auth;
+  $("#tabs").innerHTML = auth ? "" : `<div class="tabs-in">${TABS.map(([id, t, i]) => `<button class="tab ${id === group ? "on" : ""}" data-act="go" data-to="${id}" ${id === group ? 'aria-current="page"' : ""}>${ico(i)}<span>${t}</span></button>`).join("")}</div>`;
   const keep = window.scrollY;
   $("#view").innerHTML = VIEWS[st.page]();
   requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -346,9 +453,10 @@ function render() {
   }));
   if (st.keepScroll) { window.scrollTo(0, keep); st.keepScroll = false; }
   const first = $("#view .field"); if (first && st.form && st.focus) { first.focus({ preventScroll: false }); st.focus = false; }
+  if (auth) mountGoogleButton();
   applyTypeState();
 }
-function rerender(keep = true) { st.keepScroll = keep; render(); }
+function rerender(keep = true) { if (st.page === "auth") return; st.keepScroll = keep; render(); }
 
 function applyTypeState() {
   const t = $("#f-type"); if (!t) return;
@@ -357,44 +465,87 @@ function applyTypeState() {
 }
 
 /* ---------- eventos ---------- */
-document.addEventListener("click", e => {
+const confirmWord = w => ($("#confirm-word") && $("#confirm-word").value.trim().toUpperCase()) === w;
+const dErr = t => { const e = $("#d-err"); if (e) e.textContent = t; };
+
+document.addEventListener("submit", e => {
+  if (e.target.id !== "auth-form") return;
+  e.preventDefault();
+  const email = $("#a-email").value.trim(), pass = $("#a-pass").value, err = $("#a-err");
+  if (st.authMode === "registro") {
+    const name = $("#a-name").value.trim();
+    if (!name) { err.textContent = "Escribe tu nombre."; return; }
+    if (pass.length < 8) { err.textContent = "La contraseña debe tener al menos 8 caracteres."; return; }
+    authRun(() => ACC.register(name, email, pass));
+  } else {
+    if (!email || !pass) { err.textContent = "Escribe tu correo y tu contraseña."; return; }
+    authRun(() => ACC.login(email, pass));
+  }
+});
+
+document.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const a = b.dataset.act, kind = b.dataset.kind, id = Number(b.dataset.id);
   switch (a) {
     case "go": setHash(b.dataset.to); break;
+    case "auth-mode": st.authMode = b.dataset.mode; render(); break;
+    case "toggle-pass": { const p = $("#a-pass"); p.type = p.type === "password" ? "text" : "password"; b.setAttribute("aria-label", p.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"); break; }
+    case "google-native": { const err = $("#a-err"); if (err) err.textContent = "Google en la app instalada aún no está configurado (ver README, sección Tiendas)."; break; }
     case "month-prev": st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
     case "month-next": st.month = nextM(st.month); st.form = null; st.confirm = null; render(); break;
     case "add": st.form = st.form && st.form.mode === "add" && st.form.kind === kind ? null : { mode: "add", kind }; st.confirm = null; st.focus = true; rerender(); break;
     case "edit-rec": {
       const r = activeRecurring(kind, st.month).find(x => x.id === id); if (!r) break;
-      st.form = { mode: "edit", kind, id, concept: r.concept, amount: Number.isInteger(r.amount) ? String(r.amount) : String(r.amount) }; st.confirm = null; st.focus = true; rerender(); break; }
+      st.form = { mode: "edit", kind, id, concept: r.concept, amount: String(r.amount) }; st.confirm = null; st.focus = true; rerender(); break; }
     case "form-cancel": st.form = null; rerender(); break;
     case "form-save": saveForm(kind); break;
     case "ask": st.confirm = { kind, id, rec: b.dataset.rec === "1" }; st.form = null; rerender(); break;
     case "confirm-no": st.confirm = null; rerender(); break;
     case "confirm-yes": {
       const c = st.confirm; st.confirm = null;
-      if (c.rec) deactivateRecurring(c.kind, c.id, nextM(st.month)); else deleteMonthly(c.kind, c.id);
-      rerender(); break; }
+      if (c.rec) C_.deactivateRecurring(db, c.kind, c.id, nextM(st.month)); else C_.deleteMonthly(db, c.kind, c.id);
+      save(); rerender(); break; }
     case "goal-new": st.form = st.form && st.form.mode === "new" ? null : { mode: "new" }; st.focus = true; rerender(); break;
     case "goal-contrib": st.form = st.form && st.form.mode === "contribute" && st.form.id === id ? null : { mode: "contribute", id }; st.focus = true; rerender(); break;
     case "goal-del": st.form = { mode: "delete", id }; rerender(); break;
     case "goal-save": {
       const name = $("#g-name").value.trim(), t = parseAmount($("#g-target").value);
       if (!name || !(t > 0)) { $("#f-err").textContent = "Escribe un nombre y una meta mayor que cero."; break; }
-      db.goals.push({ id: nid(), name, target: t, saved: 0, active: true }); save(); st.form = null; rerender(); break; }
+      C_.addGoal(db, name, t); save(); st.form = null; rerender(); break; }
     case "goal-contribute": {
       const v = parseAmount($("#g-amount").value);
       if (!(v > 0)) { $("#f-err").textContent = "Escribe un valor mayor que cero."; break; }
-      const g = db.goals.find(x => x.id === id); if (g) g.saved += v; save(); st.form = null; rerender(); break; }
-    case "goal-delete": { const g = db.goals.find(x => x.id === id); if (g) g.active = false; save(); st.form = null; rerender(); break; }
+      C_.contribute(db, id, v); save(); st.form = null; rerender(); break; }
+    case "goal-delete": C_.removeGoal(db, id); save(); st.form = null; rerender(); break;
     case "quiz": {
       const ok = parseAmount($("#q-ans").value) === 250000, m = $("#q-msg");
       m.style.color = ok ? C.green : C.red; m.textContent = ok ? "¡Correcto! Te quedan $250.000." : "Inténtalo de nuevo."; break; }
     case "anim": S().animations = !S().animations; save(); rerender(); break;
     case "reset": st.confirm = { type: "reset" }; rerender(); break;
-    case "reset-yes": db.settings = { ...DEFAULTS }; save(); st.confirm = null; rerender(); break;
-    case "install": if (installEvent) { installEvent.prompt(); installEvent = null; rerender(); } break;
+    case "reset-yes": db.settings = { ...C_.DEFAULTS }; save(); st.confirm = null; rerender(); break;
+
+    /* sincronización y sesión */
+    case "sync-now": sync.state = "ok"; if (sync.dirty) push(); else pull(); toast("Sincronizando…"); break;
+    case "logout": if (sync.dirty) { await push(); } if (sync.dirty) { st.confirm = { type: "logout" }; rerender(); } else signOut(); break;
+    case "logout-yes": signOut(); break;
+
+    /* borrar todos los registros: dos pasos + palabra */
+    case "wipe1": st.confirm = { type: "wipe1" }; rerender(); break;
+    case "wipe2": st.confirm = { type: "wipe2" }; rerender(); setTimeout(() => $("#confirm-word") && $("#confirm-word").focus(), 50); break;
+    case "wipe-yes":
+      if (!confirmWord("BORRAR")) { dErr("Escribe BORRAR para confirmar."); break; }
+      C_.deleteAll(db); save(); st.confirm = null; toast("Se borraron todos los registros."); rerender(); break;
+
+    /* eliminar cuenta: dos pasos + palabra + contraseña */
+    case "del1": st.confirm = { type: "del1" }; rerender(); break;
+    case "del2": st.confirm = { type: "del2" }; rerender(); break;
+    case "del-yes": {
+      if (!confirmWord("ELIMINAR")) { dErr("Escribe ELIMINAR para confirmar."); break; }
+      const u = ACC.user, pass = $("#confirm-pass") ? $("#confirm-pass").value : undefined;
+      b.disabled = true;
+      try { await ACC.deleteAccount(pass); ls.del(userKey(u)); st.confirm = null; toast("Tu cuenta fue eliminada."); signedOut(); }
+      catch (err) { b.disabled = false; dErr(err.message); }
+      break; }
   }
 });
 document.addEventListener("change", e => {
@@ -410,18 +561,37 @@ function saveForm(kind) {
   const f = st.form, name = $("#f-concept").value.trim(), val = parseAmount($("#f-amount").value), err = $("#f-err");
   const bad = "Escribe un concepto y un valor mayor que cero. La duración debe ser un número entero.";
   if (!name || !(val > 0)) { err.textContent = bad; return; }
-  if (f.mode === "edit") editRecurring(kind, f.id, name, val, nextM(st.month));
-  else if (["Recurrente", "Fijo mensual"].includes($("#f-type").value)) {
+  if (f.mode === "edit") {
+    if (!C_.editRecurring(db, kind, f.id, name, val, nextM(st.month))) { err.textContent = "Este movimiento termina antes del próximo mes; no se puede modificar."; return; }
+  } else if (["Recurrente", "Fijo mensual"].includes($("#f-type").value)) {
     const start = $("#f-start").value === "Mes actual" ? st.month : nextM(st.month), raw = $("#f-dur").value.trim();
-    let dur = null; if (raw) { dur = Number(raw); if (!Number.isInteger(dur) || dur <= 0) { err.textContent = bad; return; } }
-    addRecurring(kind, name, val, start, dur);
-  } else addMonthly(kind, st.month, name, val);
-  st.form = null; rerender();
+    let dur = null; if (raw) { dur = Number(raw); if (!Number.isInteger(dur) || dur <= 0 || dur > 600) { err.textContent = bad; return; } }
+    C_.addRecurring(db, kind, name, val, start, dur);
+  } else C_.addMonthly(db, kind, st.month, name, val, isoDate());
+  save(); st.form = null; rerender();
 }
 
-/* ---------- instalación y sin conexión ---------- */
-window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvent = e; const el = $("#install"); if (el) el.classList.add("show"); });
-if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+/* ---------- sesión ---------- */
+function signOut() {
+  const u = ACC.user;
+  ACC.logout();
+  if (u) ls.del(userKey(u)); // no dejamos datos financieros de la cuenta en el teléfono
+  signedOut();
+}
+function signedOut() {
+  clearTimeout(sync.timer);
+  Object.assign(sync, { version: 0, dirty: false, state: "ok" });
+  db = C_.blank(); st.confirm = null; st.authMode = "login";
+  setHash("auth");
+  route();
+}
+// Si el servidor rechaza la sesión (expiró o la cuenta se borró en otro equipo), vuelve al login.
+ACC.onChange(a => { if (!a && st.page !== "auth" && ACC.enabled) signedOut(); });
+
+/* ---------- arranque ---------- */
+if ("serviceWorker" in navigator && !isNative()) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-window.__sf = { monthData, history, streakInfo, db: () => db };
+st.authMode = "login";
+loadLocal();
 route();
+pull();

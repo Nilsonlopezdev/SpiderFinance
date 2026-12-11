@@ -16,10 +16,78 @@ actualizar la aplicación no borra nada.
 
 ## Versión para celular
 
-La carpeta `movil/` es una app web instalable (PWA) con las mismas secciones. Se publica sola en
-GitHub Pages: abre `https://nilsonlopezdev.github.io/SpiderFinance/` en el celular y usa
-**Agregar a pantalla de inicio** (Chrome: menú ⋮ → *Instalar app*; iPhone: Compartir → *Añadir a pantalla de inicio*).
-Funciona sin internet. Los datos se guardan solo en el navegador de ese teléfono y no se sincronizan con el PC.
+La carpeta `movil/` es la app móvil (HTML/JS). Se publica sola en GitHub Pages y se empaqueta para
+Android e iOS con Capacitor.
+
+- **Modo local** (`movil/config.js` con `API_URL` vacío): sin cuentas, los datos quedan en el teléfono.
+- **Modo cuentas** (`API_URL` con la dirección de tu servidor): registro e inicio de sesión con correo o Google,
+  datos sincronizados con el servidor, borrar todos los registros y eliminar la cuenta (con doble confirmación).
+  Funciona sin internet y sincroniza al volver la conexión.
+
+Archivos: `core.js` (cálculos, sin pantalla), `cuenta.js` (sesión y API), `app.js` (pantallas), `privacidad.html`.
+
+## Servidor (cuentas y sincronización)
+
+Está en `server/` (Node.js + Express + PostgreSQL). Probarlo en tu PC sin PostgreSQL:
+
+```
+cd server
+npm install
+npm run dev:memoria          # API de prueba en http://localhost:3000 (se borra al detenerla)
+```
+
+En otra terminal sirve la app (`cd movil && python -m http.server 8080`), pon
+`API_URL: "http://localhost:3000"` en `movil/config.js` y abre http://localhost:8080.
+
+### Instalarlo en el laptop (Ubuntu)
+
+```
+sudo apt install postgresql
+sudo -u postgres createuser --pwprompt spiderfinance
+sudo -u postgres createdb -O spiderfinance spiderfinance
+
+sudo useradd --system --create-home spiderfinance
+sudo mkdir -p /opt/spiderfinance && sudo chown $USER /opt/spiderfinance
+git clone https://github.com/Nilsonlopezdev/SpiderFinance /opt/spiderfinance
+cd /opt/spiderfinance/server && npm ci --omit=dev
+cp .env.example .env && nano .env          # DATABASE_URL, JWT_SECRET (openssl rand -base64 48), etc.
+sudo cp deploy/spiderfinance-api.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now spiderfinance-api
+curl http://127.0.0.1:3000/api/salud       # debe responder {"ok":true}
+```
+
+La API escucha solo en `127.0.0.1`. Para publicarla usa **Cloudflare Tunnel** hacia `http://localhost:3000`
+(HTTPS gratis, sin abrir puertos) y copias de seguridad con `deploy/backup.sh`.
+
+### Google
+
+En Google Cloud Console → *APIs y servicios* → *Credenciales* crea IDs de cliente OAuth:
+*Aplicación web* (orígenes: tu GitHub Pages), *Android* (paquete `com.nilsonlopez.spiderfinance` + SHA-1) e *iOS*.
+Pon todos en `GOOGLE_CLIENT_IDS` del `.env` y el de *web* en `GOOGLE_CLIENT_ID` de `movil/config.js`.
+El botón web funciona en el navegador. Dentro de la app instalada, Google no permite su botón web:
+hay que añadir un plugin nativo de inicio de sesión (pendiente; la API ya acepta el token).
+
+## Pruebas
+
+```
+python -m pytest -q tests                 # escritorio
+node --test tests/js/*.test.js            # lógica móvil
+cd server && npm test                     # servidor (usa PostgreSQL en memoria)
+```
+
+GitHub las ejecuta solas en cada push (pestaña **Actions → Pruebas**).
+
+## Tiendas (Android e iOS)
+
+Requiere Node.js 24 o superior.
+
+```
+npm install
+npx cap add android        # crea la carpeta android/ (una sola vez)
+npx cap add ios            # solo en un Mac con Xcode
+npx cap sync               # después de cada cambio en movil/
+npx cap open android       # abre Android Studio → Build → Generate Signed App Bundle (.aab)
+```
 
 ## Ejecutar desde el código
 

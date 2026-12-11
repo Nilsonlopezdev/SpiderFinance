@@ -1,6 +1,6 @@
 from datetime import date
 
-from .database import get_month_data, history
+from .database import history
 from . import settings
 
 def money(value):

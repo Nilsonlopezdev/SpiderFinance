@@ -8,3 +8,13 @@ build/
 dist/
 *.spec
 salida/
+
+# Base de datos local: nunca subirla (puede tener datos personales)
+data/*.db
+*.db
+
+# Servidor y app nativa
+node_modules/
+.env
+android/app/build/
+ios/App/Pods/
