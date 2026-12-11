@@ -6,7 +6,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import { createRepo, migrate } from "../src/db.js";
 
-async function setup({ google } = {}) {
+async function setup({ google, sendMail } = {}) {
   const mem = newDb();
   const { Pool } = mem.adapters.createPg();
   const pool = new Pool();
@@ -16,9 +16,10 @@ async function setup({ google } = {}) {
     repo,
     config: { jwtSecret: "x".repeat(40), allowedOrigins: ["https://app.test"], adminEmails: ["admin@test.com"], authRateLimit: 1000 },
     verifyGoogle: google || null,
+    sendMail: sendMail || null,
     logger: {},
   });
-  return { app, repo };
+  return { app, repo, pool };
 }
 
 const registrar = (app, email = "ana@test.com", password = "clave-segura-1") =>

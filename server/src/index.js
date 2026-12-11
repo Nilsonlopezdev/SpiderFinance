@@ -1,6 +1,7 @@
 /* Arranque del servidor: lee la configuración de .env, prepara la base y escucha. */
 import "dotenv/config";
 import pg from "pg";
+import nodemailer from "nodemailer";
 import { createApp } from "./app.js";
 import { createRepo, migrate } from "./db.js";
 import { appleVerifier, googleVerifier } from "./providers.js";
@@ -19,18 +20,28 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 }
 await migrate(pool);
 const repo = createRepo(pool);
 
+// Correo opcional. Ejemplo con Gmail (requiere "contraseña de aplicación"):
+// SMTP_URL=smtps://tucorreo@gmail.com:CONTRASEÑA_DE_APLICACION@smtp.gmail.com:465
+const mailer = process.env.SMTP_URL ? nodemailer.createTransport(process.env.SMTP_URL) : null;
+const sendMail = mailer ? msg => mailer.sendMail({ from: process.env.MAIL_FROM || "SpiderFinance", ...msg }) : null;
+
 const app = createApp({
   repo,
   config,
+  sendMail,
   verifyGoogle: googleVerifier(list(process.env.GOOGLE_CLIENT_IDS)),
   verifyApple: appleVerifier(list(process.env.APPLE_AUDIENCES)),
 });
 
-// Limpieza de sesiones vencidas una vez por hora.
-setInterval(() => repo.deleteExpiredSessions().catch(() => {}), 3600_000).unref();
+// Limpieza cada hora: sesiones vencidas y eventos de más de 180 días.
+setInterval(() => {
+  repo.deleteExpiredSessions().catch(() => {});
+  repo.deleteOldEvents().catch(() => {});
+}, 3600_000).unref();
 
 const server = app.listen(config.port, config.host, () => {
   console.log(`SpiderFinance API escuchando en http://${config.host}:${config.port}`);
+  console.log(`Panel de administrador: http://${config.host}:${config.port}/admin/`);
 });
 
 const stop = () => server.close(() => pool.end().then(() => process.exit(0)));

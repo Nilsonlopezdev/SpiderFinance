@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS usuarios (
   google_sub     TEXT UNIQUE,                   -- id de la cuenta de Google
   apple_sub      TEXT UNIQUE,                   -- id de la cuenta de Apple
   creado_en      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  ultimo_acceso  TIMESTAMPTZ
+  ultimo_acceso  TIMESTAMPTZ,
+  bloqueado      BOOLEAN NOT NULL DEFAULT false
 );
 
 -- Sesiones abiertas: una por dispositivo. Guardamos el hash del token, nunca el token.
@@ -28,4 +29,25 @@ CREATE TABLE IF NOT EXISTS datos_financieros (
   actualizado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Eventos de uso (abrir la app, pantallas visitadas, inicios de sesión, guardados).
+-- Se borran solos a los 180 días.
+CREATE TABLE IF NOT EXISTS eventos (
+  id          BIGSERIAL PRIMARY KEY,
+  usuario_id  BIGINT REFERENCES usuarios(id) ON DELETE CASCADE,
+  tipo        TEXT NOT NULL,
+  detalle     TEXT NOT NULL DEFAULT '',
+  creado_en   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Avisos que el administrador publica y la app muestra en Inicio.
+CREATE TABLE IF NOT EXISTS avisos (
+  id         BIGSERIAL PRIMARY KEY,
+  titulo     TEXT NOT NULL,
+  mensaje    TEXT NOT NULL,
+  activo     BOOLEAN NOT NULL DEFAULT true,
+  creado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS sesiones_usuario_idx ON sesiones(usuario_id);
+CREATE INDEX IF NOT EXISTS eventos_fecha_idx ON eventos(creado_en);
+CREATE INDEX IF NOT EXISTS eventos_usuario_idx ON eventos(usuario_id);

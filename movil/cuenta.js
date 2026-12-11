@@ -14,6 +14,7 @@
 
   let auth = store.get();           // { access, refresh, usuario }
   let refreshing = null;            // evita pedir dos renovaciones a la vez
+  let notice = "";                  // motivo del último cierre de sesión forzado
   const listeners = [];
 
   class ApiError extends Error {
@@ -48,7 +49,10 @@
     if (!refreshing) {
       refreshing = raw("/api/auth/refresh", { method: "POST", body: { refresh: auth && auth.refresh } })
         .then(r => { setAuth(r); return r; })
-        .catch(e => { if (e.status === 401) setAuth(null); throw e; })
+        .catch(e => {
+          if (e.status === 401 || e.status === 403) { if (e.status === 403) notice = e.message; setAuth(null); }
+          throw e;
+        })
         .finally(() => { refreshing = null; });
     }
     return refreshing;
@@ -58,11 +62,17 @@
   async function call(path, opts = {}) {
     if (!auth) throw new ApiError(401, "Inicia sesión para continuar.");
     try {
-      return await raw(path, { ...opts, token: auth.access });
+      try {
+        return await raw(path, { ...opts, token: auth.access });
+      } catch (e) {
+        if (e.status !== 401) throw e;
+        await renew();
+        return await raw(path, { ...opts, token: auth.access });
+      }
     } catch (e) {
-      if (e.status !== 401) throw e;
-      await renew();
-      return raw(path, { ...opts, token: auth.access });
+      // Cuenta bloqueada por el administrador: se cierra la sesión y se muestra el motivo.
+      if (e.status === 403 && e.data.codigo === "bloqueado") { notice = e.message; setAuth(null); }
+      throw e;
     }
   }
 
@@ -91,7 +101,12 @@
     },
     refreshProfile: () => call("/api/cuenta").then(r => { if (auth) setAuth({ ...auth, usuario: r.usuario }); return r.usuario; }),
 
+    /** Mensaje del último cierre de sesión forzado (por ejemplo, cuenta bloqueada). Se lee una vez. */
+    takeNotice() { const n = notice; notice = ""; return n; },
+
     getData: () => call("/api/datos"),
+    getAvisos: () => call("/api/avisos"),
+    sendEvents: eventos => call("/api/eventos", { method: "POST", body: { eventos } }),
     putData: (datos, version) => call("/api/datos", { method: "PUT", body: { datos, version } }),
   };
 })();
