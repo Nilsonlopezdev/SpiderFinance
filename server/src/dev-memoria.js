@@ -1,0 +1,22 @@
+/* Servidor de PRUEBA con base de datos en memoria: no necesita PostgreSQL.
+   Útil para probar la app en tu PC. Todo se borra al detenerlo.
+   Ejecuta:  npm run dev:memoria   (escucha en http://localhost:3000) */
+import { newDb } from "pg-mem";
+import { createApp } from "./app.js";
+import { createRepo, migrate } from "./db.js";
+
+const { Pool } = newDb().adapters.createPg();
+const pool = new Pool();
+await migrate(pool);
+
+const app = createApp({
+  repo: createRepo(pool),
+  config: {
+    jwtSecret: "solo-para-pruebas-locales-no-usar-en-produccion",
+    allowedOrigins: ["http://localhost:8080", "http://127.0.0.1:8080", "http://localhost:5500", "http://127.0.0.1:5500"],
+    adminEmails: [],
+    authRateLimit: 1000,
+  },
+});
+const port = Number(process.env.PORT || 3000);
+app.listen(port, "127.0.0.1", () => console.log(`API de prueba (memoria) en http://localhost:${port}`));

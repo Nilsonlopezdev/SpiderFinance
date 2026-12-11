@@ -1,5 +1,4 @@
 import os
-import sys
 from pathlib import Path
 import sqlite3
 import shutil
@@ -103,8 +102,7 @@ def month_now():
     return date.today().strftime("%Y-%m")
 
 def add_recurring(kind, concept, amount, start_month, duration_months=None):
-    table = "recurring_income" if kind == "income" else "recurring_obligation"
-    versions = "income_versions" if kind == "income" else "obligation_versions"
+    table, versions = _tables(kind)
     end = None
     if duration_months:
         y, m = map(int, start_month.split("-"))
@@ -157,28 +155,48 @@ def _next_month(month):
     y,m = map(int, month.split("-"))
     return f"{y+1:04d}-01" if m == 12 else f"{y:04d}-{m+1:02d}"
 
+def _tables(kind):
+    if kind == "income":
+        return "recurring_income", "income_versions"
+    return "recurring_obligation", "obligation_versions"
+
+
+def _close_versions(con, versions, rid, effective_month):
+    """Cierra en el mes anterior a effective_month todas las versiones que seguían vigentes
+    desde ese mes (también las que tienen una fecha final por duración) y descarta las que
+    empezaban en effective_month o después."""
+    con.execute(f"DELETE FROM {versions} WHERE recurring_id=? AND valid_from>=?", (rid, effective_month))
+    con.execute(f"UPDATE {versions} SET valid_to=? WHERE recurring_id=? AND (valid_to IS NULL OR valid_to>=?)",
+                (_previous_month(effective_month), rid, effective_month))
+
+
 def edit_recurring(kind, rid, concept, amount, effective_month):
-    table = "recurring_income" if kind == "income" else "recurring_obligation"
-    versions = "income_versions" if kind == "income" else "obligation_versions"
+    """Cambia concepto y valor desde effective_month, respetando la fecha final original."""
+    table, versions = _tables(kind)
     with connect() as con:
-        con.execute(f"UPDATE {versions} SET valid_to=? WHERE recurring_id=? AND valid_to IS NULL",
-                    (_previous_month(effective_month), rid))
-        con.execute(f"INSERT INTO {versions}(recurring_id,amount,concept,valid_from) VALUES(?,?,?,?)",
-                    (rid, amount, concept, effective_month))
+        row = con.execute(f"SELECT end_month FROM {table} WHERE id=?", (rid,)).fetchone()
+        if row is None or (row["end_month"] and row["end_month"] < effective_month):
+            return False  # no existe o ya terminó antes del cambio
+        _close_versions(con, versions, rid, effective_month)
+        con.execute(f"INSERT INTO {versions}(recurring_id,amount,concept,valid_from,valid_to) VALUES(?,?,?,?,?)",
+                    (rid, amount, concept, effective_month, row["end_month"]))
         con.execute(f"UPDATE {table} SET concept=?, amount=? WHERE id=?", (concept, amount, rid))
         con.commit()
+    return True
 
 def _previous_month(month):
     y,m = map(int, month.split("-"))
     return f"{y-1:04d}-12" if m == 1 else f"{y:04d}-{m-1:02d}"
 
 def deactivate_recurring(kind, rid, effective_month):
-    table = "recurring_income" if kind == "income" else "recurring_obligation"
-    versions = "income_versions" if kind == "income" else "obligation_versions"
+    """Deja de contar el recurrente desde effective_month (los meses anteriores no cambian)."""
+    table, versions = _tables(kind)
+    last = _previous_month(effective_month)
     with connect() as con:
-        con.execute(f"UPDATE {versions} SET valid_to=? WHERE recurring_id=? AND valid_to IS NULL",
-                    (_previous_month(effective_month), rid))
-        con.execute(f"UPDATE {table} SET active=0 WHERE id=?", (rid,))
+        _close_versions(con, versions, rid, effective_month)
+        con.execute(f"""UPDATE {table} SET active=0,
+                        end_month = CASE WHEN end_month IS NULL OR end_month>? THEN ? ELSE end_month END
+                        WHERE id=?""", (last, last, rid))
         con.commit()
 
 def delete_monthly(kind, record_id):
@@ -212,7 +230,6 @@ def delete_goal(goal_id):
         con.commit()
 
 def history(month_count=18):
-    from datetime import datetime
     today = date.today()
     y,m = today.year,today.month
     months=[]
@@ -223,6 +240,18 @@ def history(month_count=18):
         m-=1
         if m==0: m=12; y-=1
     return list(reversed(months))
+
+def delete_all_records():
+    """Borra TODOS los ingresos, obligaciones, objetivos y notas. Los ajustes no cambian."""
+    with connect() as con:
+        con.executescript("""
+            DELETE FROM income_versions;      DELETE FROM recurring_income;
+            DELETE FROM obligation_versions;  DELETE FROM recurring_obligation;
+            DELETE FROM extra_income;         DELETE FROM oneoff_obligation;
+            DELETE FROM savings_goals;        DELETE FROM monthly_notes;
+        """)
+        con.commit()
+
 
 def backup_database(destination):
     if DB_PATH.exists():

@@ -1,7 +1,7 @@
 /* Servicio para usar SpiderFinance sin conexión. Sube VERSION al publicar cambios. */
-const VERSION = "sf-1.1.0";
+const VERSION = "sf-2.0.0";
 const SHELL = [
-  "./", "index.html", "style.css", "app.js", "manifest.webmanifest",
+  "./", "index.html", "style.css", "config.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png", "assets/logo.png",
   ...["estado_al_ras", "estado_falta_dinero", "estado_sobra_dinero", "estado_sin_datos", "racha_al_ras", "racha_falta_dinero", "racha_sobra_dinero",
       "seccion_ajustes", "seccion_historial", "seccion_ingresos", "seccion_juego", "seccion_objetivos", "seccion_obligaciones", "seccion_proyeccion"]
@@ -19,7 +19,8 @@ self.addEventListener("activate", e => {
 });
 
 self.addEventListener("fetch", e => {
-  if (e.request.method !== "GET") return;
+  // Solo se guardan en caché los archivos de la propia app; la API y Google van siempre a internet.
+  if (e.request.method !== "GET" || new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(
     caches.match(e.request).then(hit => hit || fetch(e.request).catch(() => caches.match("index.html")))
   );

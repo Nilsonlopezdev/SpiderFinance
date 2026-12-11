@@ -1,0 +1,184 @@
+/* Rutas de la API. createApp recibe sus dependencias para poder probarlo sin PostgreSQL real. */
+import express from "express";
+import helmet from "helmet";
+import cors from "cors";
+import { rateLimit } from "express-rate-limit";
+import bcrypt from "bcryptjs";
+import { createTokens } from "./tokens.js";
+
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
+// Hash de relleno: si el correo no existe igual comparamos, para que la respuesta tarde lo mismo.
+const DUMMY_HASH = bcrypt.hashSync("contraseña-de-relleno", 10);
+const MAX_DATA_BYTES = 900_000;
+
+class HttpError extends Error {
+  constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
+}
+const fail = (status, message, extra) => { throw new HttpError(status, message, extra); };
+// Express 4 no captura errores de funciones async: este envoltorio los pasa al manejador final.
+const h = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+const publicUser = u => ({
+  id: Number(u.id), email: u.email, nombre: u.nombre,
+  tienePassword: !!u.password_hash, google: !!u.google_sub, apple: !!u.apple_sub,
+});
+
+export function createApp({ repo, config, verifyGoogle = null, verifyApple = null, logger = console }) {
+  const tokens = createTokens({ repo, secret: config.jwtSecret });
+  const app = express();
+
+  app.disable("x-powered-by");
+  app.set("trust proxy", "loopback"); // detrás de Nginx o cloudflared en la misma máquina
+  app.use(helmet());
+  app.use(cors({
+    origin: (origin, cb) => cb(null, !origin || config.allowedOrigins.includes(origin)),
+    methods: ["GET", "POST", "PUT", "DELETE"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    maxAge: 86400,
+  }));
+  app.use(express.json({ limit: "1mb" }));
+
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, limit: config.authRateLimit ?? 20,
+    standardHeaders: "draft-7", legacyHeaders: false,
+    message: { error: "Demasiados intentos. Espera unos minutos y vuelve a intentarlo." },
+  });
+
+  /* ---------- utilidades ---------- */
+  const session = async (res, user, status = 200) => {
+    const pair = await tokens.issue(user.id);
+    res.status(status).json({ ...pair, usuario: publicUser(user) });
+  };
+
+  const requireAuth = h(async (req, _res, next) => {
+    const m = /^Bearer (.+)$/.exec(req.get("authorization") || "");
+    const id = m && tokens.verifyAccess(m[1]);
+    if (!id) fail(401, "Tu sesión expiró. Vuelve a iniciar sesión.");
+    const user = await repo.userById(id);
+    if (!user) fail(401, "La cuenta ya no existe.");
+    req.user = user;
+    next();
+  });
+
+  const cleanEmail = v => {
+    const email = typeof v === "string" ? v.trim().toLowerCase() : "";
+    if (!EMAIL_RE.test(email)) fail(400, "Escribe un correo válido.");
+    return email;
+  };
+
+  /** Inicia sesión con Google o Apple: busca por su id, si no por correo verificado, si no crea la cuenta. */
+  async function providerLogin(provider, verify, req, res) {
+    if (!verify) fail(503, `El inicio de sesión con ${provider === "apple" ? "Apple" : "Google"} no está configurado en el servidor.`);
+    const idToken = req.body?.idToken;
+    if (typeof idToken !== "string" || idToken.length > 5000) fail(400, "Falta el token de inicio de sesión.");
+    let info;
+    try { info = await verify(idToken); } catch { fail(401, "No se pudo verificar tu cuenta. Inténtalo de nuevo."); }
+
+    let user = await repo.userByProvider(provider, info.sub);
+    let created = false;
+    if (!user) {
+      if (!info.email || !info.emailVerified) fail(400, "Tu cuenta no tiene un correo verificado.");
+      const email = info.email.toLowerCase();
+      const existing = await repo.userByEmail(email);
+      if (existing) user = await repo.linkProvider(existing.id, provider, info.sub);
+      else {
+        const nombre = String(req.body?.nombre || info.nombre || "").trim().slice(0, 80);
+        user = await repo.createUser({ email, nombre, [provider === "apple" ? "appleSub" : "googleSub"]: info.sub });
+        created = true;
+      }
+    }
+    await session(res, user, created ? 201 : 200);
+  }
+
+  /* ---------- rutas públicas ---------- */
+  app.get("/api/salud", (_req, res) => res.json({ ok: true }));
+
+  app.post("/api/auth/registro", authLimiter, h(async (req, res) => {
+    const email = cleanEmail(req.body?.email);
+    const password = req.body?.password;
+    const nombre = typeof req.body?.nombre === "string" ? req.body.nombre.trim().slice(0, 80) : "";
+    if (typeof password !== "string" || password.length < 8) fail(400, "La contraseña debe tener al menos 8 caracteres.");
+    if (password.length > 128) fail(400, "La contraseña es demasiado larga.");
+    if (!nombre) fail(400, "Escribe tu nombre.");
+    if (await repo.userByEmail(email)) fail(409, "Ya existe una cuenta con ese correo. Inicia sesión.");
+    const user = await repo.createUser({ email, nombre, passwordHash: await bcrypt.hash(password, 12) });
+    await session(res, user, 201);
+  }));
+
+  app.post("/api/auth/login", authLimiter, h(async (req, res) => {
+    const email = cleanEmail(req.body?.email);
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    const user = await repo.userByEmail(email);
+    const ok = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
+    if (!user || !user.password_hash || !ok) fail(401, "Correo o contraseña incorrectos.");
+    await session(res, user);
+  }));
+
+  app.post("/api/auth/google", authLimiter, h((req, res) => providerLogin("google", verifyGoogle, req, res)));
+  app.post("/api/auth/apple", authLimiter, h((req, res) => providerLogin("apple", verifyApple, req, res)));
+
+  app.post("/api/auth/refresh", authLimiter, h(async (req, res) => {
+    const r = await tokens.rotate(req.body?.refresh);
+    if (!r) fail(401, "Tu sesión expiró. Vuelve a iniciar sesión.");
+    const user = await repo.userById(r.usuarioId);
+    if (!user) fail(401, "La cuenta ya no existe.");
+    res.json({ access: r.access, refresh: r.refresh, usuario: publicUser(user) });
+  }));
+
+  app.post("/api/auth/logout", h(async (req, res) => {
+    await tokens.revoke(req.body?.refresh);
+    res.status(204).end();
+  }));
+
+  /* ---------- rutas con sesión ---------- */
+  app.get("/api/cuenta", requireAuth, (req, res) => res.json({ usuario: publicUser(req.user) }));
+
+  app.delete("/api/cuenta", requireAuth, h(async (req, res) => {
+    if (req.body?.confirmacion !== "ELIMINAR") fail(400, "Escribe ELIMINAR para confirmar.");
+    if (req.user.password_hash) {
+      const ok = await bcrypt.compare(String(req.body?.password || ""), req.user.password_hash);
+      if (!ok) fail(401, "La contraseña no es correcta.");
+    }
+    await repo.deleteUser(req.user.id); // borra también sesiones y datos (ON DELETE CASCADE)
+    logger.info?.(`Cuenta ${req.user.id} eliminada por su dueño.`);
+    res.status(204).end();
+  }));
+
+  app.get("/api/datos", requireAuth, h(async (req, res) => {
+    const row = await repo.getData(req.user.id);
+    res.json(row ? { datos: row.datos, version: row.version } : { datos: null, version: 0 });
+  }));
+
+  app.put("/api/datos", requireAuth, h(async (req, res) => {
+    const { datos, version } = req.body || {};
+    if (!datos || typeof datos !== "object" || Array.isArray(datos)) fail(400, "Datos inválidos.");
+    if (!Number.isInteger(version) || version < 0) fail(400, "Versión inválida.");
+    if (Buffer.byteLength(JSON.stringify(datos)) > MAX_DATA_BYTES) fail(413, "Tus datos superan el tamaño permitido.");
+    const nueva = await repo.saveData(req.user.id, datos, version);
+    if (nueva === null) {
+      // Otro dispositivo guardó antes: devolvemos lo último para que el teléfono se actualice.
+      const row = await repo.getData(req.user.id);
+      fail(409, "Tus datos cambiaron en otro dispositivo.", { datos: row?.datos ?? null, version: row?.version ?? 0 });
+    }
+    res.json({ version: nueva });
+  }));
+
+  /* ---------- administrador: solo conteos ---------- */
+  app.get("/api/admin/resumen", requireAuth, h(async (req, res) => {
+    if (!config.adminEmails.includes(req.user.email)) fail(403, "No tienes permiso.");
+    res.json(await repo.stats());
+  }));
+
+  /* ---------- errores ---------- */
+  app.use("/api", (_req, _res, next) => next(new HttpError(404, "Ruta no encontrada.")));
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, _req, res, _next) => {
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
+    if (err.type === "entity.parse.failed") return res.status(400).json({ error: "JSON inválido." });
+    if (err.type === "entity.too.large") return res.status(413).json({ error: "La petición es demasiado grande." });
+    logger.error?.(err);
+    res.status(500).json({ error: "Error interno. Inténtalo más tarde." });
+  });
+
+  return app;
+}

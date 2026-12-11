@@ -1,0 +1,19 @@
+{
+  "name": "spiderfinance-app",
+  "private": true,
+  "description": "Empaquetado de la app móvil para Android e iOS con Capacitor",
+  "scripts": {
+    "test": "node --test tests/js/*.test.js",
+    "cap:sync": "npx cap sync",
+    "android": "npx cap open android",
+    "ios": "npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1"
+  }
+}

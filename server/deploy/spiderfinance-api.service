@@ -1,0 +1,27 @@
+# Servicio systemd: arranca la API con el laptop y la reinicia si se cae.
+# Instalar:
+#   sudo cp deploy/spiderfinance-api.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now spiderfinance-api
+# Ver registros:  journalctl -u spiderfinance-api -f
+
+[Unit]
+Description=SpiderFinance API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=spiderfinance
+WorkingDirectory=/opt/spiderfinance/server
+EnvironmentFile=/opt/spiderfinance/server/.env
+ExecStart=/usr/bin/node src/index.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

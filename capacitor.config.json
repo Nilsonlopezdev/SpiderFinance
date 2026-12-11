@@ -1,0 +1,7 @@
+{
+  "appId": "com.nilsonlopez.spiderfinance",
+  "appName": "SpiderFinance",
+  "webDir": "movil",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "always" }
+}
