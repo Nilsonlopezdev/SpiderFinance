@@ -1,5 +1,5 @@
 /* Servicio para usar SpiderFinance sin conexión. Sube VERSION al publicar cambios. */
-const VERSION = "sf-2.1.1";
+const VERSION = "sf-2.2.0";
 const SHELL = [
   "./", "index.html", "style.css", "config.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png", "assets/logo.png",

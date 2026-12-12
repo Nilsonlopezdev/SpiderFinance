@@ -179,9 +179,11 @@
 
   /* ---------- en vivo (Server-Sent Events) ---------- */
   function closeLive() { if (es) { es.close(); es = null; } clearInterval(statsTimer); }
-  function openLive() {
+  async function openLive() {
     closeLive();
-    es = new EventSource("/api/admin/en-vivo?token=" + encodeURIComponent(auth.access));
+    let ticket;
+    try { ticket = (await api("/api/admin/ticket-en-vivo", { method: "POST" })).ticket; } catch (e) { return; }
+    es = new EventSource("/api/admin/en-vivo?ticket=" + encodeURIComponent(ticket));
     es.onmessage = m => {
       const e = JSON.parse(m.data);
       live.unshift(e); live = live.slice(0, 60);

@@ -124,6 +124,7 @@ const S = () => db.settings;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const money = v => C_.money(v, S().currency);
 const parseAmount = C_.parseAmount;
+const MAX_TEXT = 60, MAX_AMOUNT = 1e12; // límites de lo que se acepta al escribir un movimiento
 const { nextM, prevM, parts } = C_;
 const label = k => { const [y, m] = parts(k); return `${MONTHS[m - 1]} ${y}`; };
 const today = () => new Date();
@@ -236,7 +237,7 @@ function formHtml(kind, color) {
   const title = edit ? `MODIFICAR DESDE ${label(nextM(st.month)).toUpperCase()}` : "NUEVO " + (inc ? "INGRESO" : "OBLIGACIÓN");
   const types = inc ? ["Fijo mensual", "Adicional"] : ["Recurrente", "Puntual"];
   return `<div class="form" style="--c:${color}"><h4>${title}</h4><p>${edit ? "El cambio aplicará desde el siguiente mes." : "Completa los datos del movimiento."}</p>
-    <input class="field" id="f-concept" placeholder="Concepto" value="${edit ? esc(f.concept) : ""}" autocomplete="off">
+    <input class="field" id="f-concept" maxlength="60" placeholder="Concepto" value="${edit ? esc(f.concept) : ""}" autocomplete="off">
     <input class="field" id="f-amount" placeholder="Valor (ej. 850000)" inputmode="decimal" value="${edit ? esc(f.amount) : ""}" autocomplete="off">
     ${edit ? "" : `<select class="field" id="f-type" data-act-change="type">${types.map(t => `<option>${t}</option>`).join("")}</select>
     <select class="field" id="f-start"><option>Mes actual</option><option>Mes siguiente</option></select>
@@ -322,7 +323,7 @@ function viewProyeccion() {
 function goalForm() {
   const f = st.form;
   if (f.mode === "new") return `<div class="form" style="--c:${C.blue}"><h4>NUEVO OBJETIVO</h4><p>Ponle un nombre y define cuánto quieres ahorrar.</p>
-    <input class="field" id="g-name" placeholder="Nombre del objetivo" autocomplete="off"><input class="field" id="g-target" placeholder="Meta en pesos (ej. 2000000)" inputmode="decimal" autocomplete="off">
+    <input class="field" id="g-name" maxlength="60" placeholder="Nombre del objetivo" autocomplete="off"><input class="field" id="g-target" placeholder="Meta en pesos (ej. 2000000)" inputmode="decimal" autocomplete="off">
     <div class="err" id="f-err"></div><div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue" data-act="goal-save">Crear objetivo</button></div></div>`;
   const g = db.goals.find(x => x.id === f.id); if (!g) return "";
   if (f.mode === "contribute") return `<div class="form" style="--c:${C.blue}"><h4>APORTAR A «${esc(g.name.toUpperCase())}»</h4><p>Faltan ${money(Math.max(g.target - g.saved, 0))} para completar la meta.</p>
@@ -373,7 +374,7 @@ function viewAuth() {
     <label class="lbl" for="a-email">Correo</label>
     <input class="field" id="a-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" required>
     <label class="lbl" for="a-pass">Contraseña</label>
-    <div class="pass"><input class="field" id="a-pass" type="password" autocomplete="${reg ? "new-password" : "current-password"}" minlength="8" maxlength="128" required>
+    <div class="pass"><input class="field" id="a-pass" type="password" autocomplete="${reg ? "new-password" : "current-password"}" minlength="8" maxlength="72" required>
       <button type="button" class="eye" data-act="toggle-pass" aria-label="Mostrar contraseña">${ico("eye")}</button></div>
     ${reg ? `<div class="small muted">Mínimo 8 caracteres.</div>` : ""}
     <div class="err" id="a-err" role="alert">${esc(st.authNotice || "")}</div>
@@ -508,6 +509,8 @@ document.addEventListener("submit", e => {
   if (st.authMode === "registro") {
     const name = $("#a-name").value.trim();
     if (!name) { err.textContent = "Escribe tu nombre."; return; }
+    if (name.length > 80) { err.textContent = "El nombre es demasiado largo."; return; }
+    if (new TextEncoder().encode(pass).length > 72) { err.textContent = "La contraseña es demasiado larga (máximo 72 caracteres)."; return; }
     if (pass.length < 8) { err.textContent = "La contraseña debe tener al menos 8 caracteres."; return; }
     authRun(() => ACC.register(name, email, pass));
   } else {
@@ -544,10 +547,11 @@ document.addEventListener("click", async e => {
     case "goal-save": {
       const name = $("#g-name").value.trim(), t = parseAmount($("#g-target").value);
       if (!name || !(t > 0)) { $("#f-err").textContent = "Escribe un nombre y una meta mayor que cero."; break; }
+      if (name.length > MAX_TEXT || t > MAX_AMOUNT) { $("#f-err").textContent = `Usa un nombre de hasta ${MAX_TEXT} letras y una meta razonable.`; break; }
       C_.addGoal(db, name, t); save(); st.form = null; rerender(); break; }
     case "goal-contribute": {
       const v = parseAmount($("#g-amount").value);
-      if (!(v > 0)) { $("#f-err").textContent = "Escribe un valor mayor que cero."; break; }
+      if (!(v > 0) || v > MAX_AMOUNT) { $("#f-err").textContent = "Escribe un valor mayor que cero y razonable."; break; }
       C_.contribute(db, id, v); save(); st.form = null; rerender(); break; }
     case "goal-delete": C_.removeGoal(db, id); save(); st.form = null; rerender(); break;
     case "aviso-cerrar": {
@@ -597,6 +601,8 @@ function saveForm(kind) {
   const f = st.form, name = $("#f-concept").value.trim(), val = parseAmount($("#f-amount").value), err = $("#f-err");
   const bad = "Escribe un concepto y un valor mayor que cero. La duración debe ser un número entero.";
   if (!name || !(val > 0)) { err.textContent = bad; return; }
+  if (name.length > MAX_TEXT) { err.textContent = `El concepto es demasiado largo (máximo ${MAX_TEXT} letras).`; return; }
+  if (val > MAX_AMOUNT) { err.textContent = "Ese valor es demasiado grande."; return; }
   if (f.mode === "edit") {
     if (!C_.editRecurring(db, kind, f.id, name, val, nextM(st.month))) { err.textContent = "Este movimiento termina antes del próximo mes; no se puede modificar."; return; }
   } else if (["Recurrente", "Fijo mensual"].includes($("#f-type").value)) {

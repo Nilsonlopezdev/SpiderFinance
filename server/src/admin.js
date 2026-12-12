@@ -1,9 +1,10 @@
 /* Rutas del panel de administrador. Solo las pueden usar los correos de ADMIN_EMAILS. */
+import crypto from "node:crypto";
 import { computeStats, financeSummary } from "./stats.js";
 
 const DAY = 864e5;
 
-export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger }) {
+export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText }) {
   const isAdmin = u => config.adminEmails.includes(u.email);
   const requireAdmin = [requireAuth, (req, _res, next) => (isAdmin(req.user) ? next() : next(Object.assign(new Error(), { status: 403 })))];
   const idParam = req => { const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) fail(400, "Id inválido."); return id; };
@@ -22,11 +23,21 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     res.json(computeStats({ users, events }).totales);
   }));
 
-  /* Actividad en vivo con Server-Sent Events. EventSource no envía cabeceras, por eso el token va en la URL
-     (es un access de 15 minutos; el panel abre otra conexión con un token nuevo cuando expira). */
+  /* Actividad en vivo con Server-Sent Events. EventSource no envía cabeceras, así que el panel pide primero
+     un "ticket" de un solo uso que dura 30 segundos y va en la URL. El token de sesión nunca se pone en la URL
+     (las direcciones quedan en historiales y registros). */
+  const tickets = new Map(); // ticket -> { id, vence }
+  app.post("/api/admin/ticket-en-vivo", requireAdmin, (req, res) => {
+    const t = crypto.randomBytes(24).toString("base64url");
+    tickets.set(t, { id: Number(req.user.id), vence: Date.now() + 30e3 });
+    for (const [k, v] of tickets) if (v.vence < Date.now()) tickets.delete(k);
+    res.json({ ticket: t });
+  });
+
   app.get("/api/admin/en-vivo", h(async (req, res) => {
-    const id = tokens.verifyAccess(String(req.query.token || ""));
-    const user = id && (await repo.userById(id));
+    const t = tickets.get(String(req.query.ticket || ""));
+    tickets.delete(String(req.query.ticket || "")); // un solo uso
+    const user = t && t.vence > Date.now() && (await repo.userById(t.id));
     if (!user || user.bloqueado || !isAdmin(user)) fail(401, "No autorizado.");
     res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
     res.flushHeaders();
@@ -39,7 +50,7 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
 
   /* ---------- usuarios ---------- */
   app.get("/api/admin/usuarios", requireAdmin, h(async (req, res) => {
-    const q = String(req.query.q || "").slice(0, 80);
+    const q = cleanText(String(req.query.q || ""), 80);
     const pagina = Math.max(1, Number(req.query.pagina) || 1), porPagina = 25;
     const { rows, total } = await repo.listUsers({ q, limit: porPagina, offset: (pagina - 1) * porPagina });
     res.json({ total, pagina, porPagina, usuarios: rows.map(u => ({ ...u, id: Number(u.id) })) });
@@ -91,7 +102,7 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
   app.get("/api/admin/avisos", requireAdmin, h(async (_req, res) => res.json({ avisos: await repo.listAvisos(false) })));
 
   app.post("/api/admin/avisos", requireAdmin, h(async (req, res) => {
-    const titulo = String(req.body?.titulo || "").trim().slice(0, 80), mensaje = String(req.body?.mensaje || "").trim().slice(0, 600);
+    const titulo = cleanText(req.body?.titulo, 80), mensaje = cleanText(req.body?.mensaje, 600);
     if (!titulo || !mensaje) fail(400, "Escribe un título y un mensaje.");
     const aviso = await repo.createAviso(titulo, mensaje);
     await audit(req, "publico_aviso", String(aviso.id));
@@ -112,7 +123,7 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
   /* ---------- correo ---------- */
   app.post("/api/admin/correo", requireAdmin, h(async (req, res) => {
     if (!sendMail) fail(503, "El correo no está configurado en el servidor (SMTP_URL en .env).");
-    const asunto = String(req.body?.asunto || "").trim().slice(0, 120), mensaje = String(req.body?.mensaje || "").trim().slice(0, 5000);
+    const asunto = cleanText(req.body?.asunto, 120), mensaje = String(req.body?.mensaje || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);
     if (!asunto || !mensaje) fail(400, "Escribe el asunto y el mensaje.");
     const para = req.body?.para;
     let destinos;
@@ -123,7 +134,7 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     for (const d of destinos) {
       // Un correo por persona: nadie ve las direcciones de los demás.
       try {
-        await sendMail({ to: d.email, subject: asunto, text: `Hola ${d.nombre || ""},\n\n${mensaje}\n\n— SpiderFinance` });
+        await sendMail({ to: d.email, subject: asunto, text: `Hola ${cleanText(d.nombre, 80)},\n\n${mensaje}\n\n— SpiderFinance` });
         enviados++;
       } catch (e) { fallidos++; logger.error?.(`No se pudo enviar a ${d.email}: ${e.message}`); }
     }
