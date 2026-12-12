@@ -5,6 +5,13 @@
 
   const DEFAULTS = { currency: "$", alert_threshold: 90, animations: true };
 
+  /** Nivel de animaciones: 0 sin, 1 suaves, 2 divertidas. Acepta el valor viejo (true/false). */
+  function animLevel(v) {
+    if (v === false) return 0;
+    const n = Math.round(Number(v));
+    return v == null || v === true || !(n >= 0 && n <= 2) ? 2 : n;
+  }
+
   /* ---------- meses "AAAA-MM" ---------- */
   const mk = (y, m) => `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}`;
   const parts = k => k.split("-").map(Number);
@@ -158,7 +165,7 @@
 
   const api = {
     DEFAULTS, mk, parts, nextM, prevM, addMonths, keyOf, isoDate,
-    blank, normalize, hasRecords,
+    blank, normalize, hasRecords, animLevel,
     activeRecurring, monthData, addRecurring, addMonthly, editRecurring, deactivateRecurring, deleteMonthly, deleteAll,
     addGoal, contribute, removeGoal, activeGoals,
     history, status, ratioOf, streakInfo, streakDays, alertsOf, money, parseAmount,

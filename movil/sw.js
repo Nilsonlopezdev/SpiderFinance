@@ -1,7 +1,7 @@
 /* Servicio para usar SpiderFinance sin conexión. Sube VERSION al publicar cambios. */
-const VERSION = "sf-2.3.0";
+const VERSION = "sf-2.4.0";
 const SHELL = [
-  "./", "index.html", "style.css", "config.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
+  "./", "index.html", "style.css", "config.js", "tema.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png", "assets/logo.png",
   ...["estado_al_ras", "estado_falta_dinero", "estado_sobra_dinero", "estado_sin_datos", "racha_al_ras", "racha_falta_dinero", "racha_sobra_dinero",
       "seccion_ajustes", "seccion_historial", "seccion_ingresos", "seccion_juego", "seccion_objetivos", "seccion_obligaciones", "seccion_proyeccion"]

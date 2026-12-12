@@ -229,3 +229,35 @@ a{color:var(--blue)}
 @keyframes wiggle{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg) scale(1.06)}}
 @keyframes fly{0%{opacity:1;transform:translate(0,0) scale(.6)}100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r)) scale(1.2)}}
 @media (prefers-reduced-motion:reduce){.form.fun,.fun-emoji,.burst span{animation:none}.chip{transition:none}}
+
+/* ---------- niveles de animación ---------- */
+body.softanim .fun-emoji{animation:none}
+body.noanim .form.fun,body.noanim .fun-emoji{animation:none}
+body.noanim .chip,body.noanim .btn,body.noanim .switch,body.noanim .switch::after{transition:none}
+.range-lbl{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin:0 4px}
+
+/* ---------- modo día ---------- */
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#F4F7FB; --panel:#FFFFFF; --panel2:#EEF3F9; --card:#FFFFFF;
+  --border:#D3DDE9; --border-soft:#E3EAF2;
+  --red:#E5233B; --red2:#C71932; --red-dark:#FDE7EA; --red-soft:#F2A5AF;
+  --green:#0E9F63; --green-dark:#DDF6EA; --blue:#2F6FE0; --blue-dark:#DCE8FD;
+  --purple:#7A4DF5; --purple-dark:#ECE5FF; --amber:#C27400;
+  --text:#0E1A2B; --muted:#52637A; --dim:#7C8CA0;
+}
+:root[data-theme="light"] html,:root[data-theme="light"] body{background:var(--bg)}
+[data-theme="light"] .bar{background:#DDE5EF}
+[data-theme="light"] .ring-track{stroke:#DDE5EF}
+[data-theme="light"] .hero .art{border-color:#fff}
+[data-theme="light"] .pill{border-color:var(--red-soft)}
+[data-theme="light"] .tile-ico{background:var(--bg-c,#E8EEF6)}
+[data-theme="light"] .btn.sec2{background:#E6EDF6;color:var(--text)}
+[data-theme="light"] .btn.danger,[data-theme="light"] .danger-box b{color:#C71932}
+[data-theme="light"] .switch{background:#C5D0DE}
+[data-theme="light"] .step{background:#EEF3F9}
+[data-theme="light"] .notice{background:linear-gradient(135deg,#E3EEFF,var(--panel))}
+[data-theme="light"] .card{box-shadow:0 1px 3px rgba(20,40,70,.08)}
+[data-theme="light"] .fun-save{color:#fff}
+[data-theme="light"] .tabs{box-shadow:0 -4px 18px rgba(20,40,70,.08)}
+[data-theme="light"] .tabs{background:rgba(255,255,255,.95)}

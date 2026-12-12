@@ -98,3 +98,14 @@ test("normalize repara documentos incompletos", () => {
   assert.equal(d.settings.currency, "€");
   assert.equal(C.normalize(null).seq, 1);
 });
+
+test("animLevel acepta el valor viejo (true/false) y los niveles 0 a 2", () => {
+  const C = require("../../movil/core.js");
+  assert.equal(C.animLevel(true), 2);
+  assert.equal(C.animLevel(false), 0);
+  assert.equal(C.animLevel(undefined), 2);
+  assert.equal(C.animLevel(0), 0);
+  assert.equal(C.animLevel(1), 1);
+  assert.equal(C.animLevel(7), 2);
+  assert.equal(C.animLevel("x"), 2);
+});

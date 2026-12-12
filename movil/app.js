@@ -5,7 +5,7 @@ const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const ABBR = ["ene.","feb.","mar.","abr.","may.","jun.","jul.","ago.","sep.","oct.","nov.","dic."];
-const C = { red:"#FF3347", green:"#45E39A", blue:"#73A7FF", amber:"#FFB84D" };
+const C = { red:"var(--red)", green:"var(--green)", blue:"var(--blue)", amber:"var(--amber)" }; // siguen al modo día/noche
 const LOCAL_KEY = "spiderfinance.v1";            // modo local (sin servidor)
 const userKey = u => "spiderfinance.v2.u" + u.id; // copia local de cada cuenta
 
@@ -270,7 +270,7 @@ function formHtml(kind, color) {
 
 /** Lluvia de emojis al guardar: puro adorno, se quita sola. */
 function burst(kind) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (C_.animLevel(S().animations) < 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const set = kind === "income" ? ["💰", "✨", "🎉", "💚", "🪙"] : ["💪", "✅", "✨", "🧾", "🎯"];
   const box = document.createElement("div"); box.className = "burst"; box.setAttribute("aria-hidden", "true");
   for (let i = 0; i < 14; i++) {
@@ -304,11 +304,11 @@ function chartSvg(rows) {
   const W = 360, H = 170, pl = 6, pr = 6, pt = 8, pb = 24, top = Math.max(1, ...rows.map(r => Math.max(r[1], r[2])));
   const slot = (W - pl - pr) / rows.length, bw = slot * 0.26, base = H - pb, ph = base - pt;
   let g = "";
-  for (let i = 0; i < 4; i++) g += `<line x1="${pl}" x2="${W - pr}" y1="${pt + ph * i / 3}" y2="${pt + ph * i / 3}" stroke="#18232F"/>`;
+  for (let i = 0; i < 4; i++) g += `<line x1="${pl}" x2="${W - pr}" y1="${pt + ph * i / 3}" y2="${pt + ph * i / 3}" style="stroke:var(--border-soft)"/>`;
   rows.forEach(([k, inc, obl], i) => {
     const cx = pl + slot * (i + .5);
-    [[-bw * .55, inc, C.green], [bw * .55, obl, C.red]].forEach(([o, v, c]) => { if (v > 0) { const h = Math.max(ph * v / top, 3); g += `<rect x="${cx + o - bw / 2}" y="${base - h}" width="${bw}" height="${h}" rx="2.5" fill="${c}"/>`; } });
-    g += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="9" fill="#91A1B4">${ABBR[parts(k)[1] - 1].replace(".", "")}</text>`;
+    [[-bw * .55, inc, C.green], [bw * .55, obl, C.red]].forEach(([o, v, c]) => { if (v > 0) { const h = Math.max(ph * v / top, 3); g += `<rect x="${cx + o - bw / 2}" y="${base - h}" width="${bw}" height="${h}" rx="2.5" style="fill:${c}"/>`; } });
+    g += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="9" style="fill:var(--muted)">${ABBR[parts(k)[1] - 1].replace(".", "")}</text>`;
   });
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" style="stroke:none" role="img" aria-label="Ingresos y obligaciones de los últimos 12 meses">${g}</svg>`;
 }
@@ -468,6 +468,19 @@ function dangerStep(type, title, text, word, btn, extra = "") {
     <div class="acts"><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="${type}">${btn}</button></div></div>`;
 }
 
+const ANIM_TXT = ["Todo quieto: sin movimientos.", "Suaves: barras y transiciones, sin adornos.", "Divertidas: emojis, rebotes y celebraciones."];
+const theme = () => { try { return localStorage.getItem("sf.theme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } };
+function setTheme(t) {
+  try { localStorage.setItem("sf.theme", t); } catch (e) {}
+  document.documentElement.dataset.theme = t;
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", t === "light" ? "#F4F7FB" : "#070A10");
+}
+function applyAnim() {
+  const lv = C_.animLevel(S().animations);
+  document.body.classList.toggle("noanim", lv === 0);
+  document.body.classList.toggle("softanim", lv === 1);
+}
+
 function viewAjustes() {
   const s = S(), u = ACC.user, c = st.confirm && st.confirm.type;
   const account = ACC.enabled && u ? `<div class="card flat"><h3>Cuenta</h3>
@@ -494,8 +507,15 @@ function viewAjustes() {
     <input type="range" id="thr" min="50" max="100" step="5" value="${s.alert_threshold}" aria-label="Umbral de alerta"></div>
   <div class="card flat"><h3>Formato</h3><div class="opt"><div><b>Símbolo de moneda</b><small>Ejemplo: ${money(1250000)}</small></div>
     <select class="field" id="cur" style="width:110px;margin:0" aria-label="Símbolo de moneda">${CURRENCIES.map(c => `<option ${c === s.currency ? "selected" : ""}>${c}</option>`).join("")}</select></div></div>
-  <div class="card flat"><h3>Comportamiento</h3><div class="opt"><div><b>Animaciones</b><small>Anillo que respira y barras que se llenan.</small></div>
-    <button class="switch" role="switch" aria-checked="${s.animations}" data-act="anim" aria-label="Animaciones"></button></div>
+  <div class="card flat"><h3>Apariencia</h3>
+    <div class="opt"><div><b>Modo</b><small>Noche viene activado hasta que lo cambies.</small></div></div>
+    <div class="seg" role="tablist" aria-label="Modo de color">
+      <button role="tab" aria-selected="${theme() === "dark"}" data-act="theme" data-val="dark">🌙 Noche</button>
+      <button role="tab" aria-selected="${theme() === "light"}" data-act="theme" data-val="light">☀️ Día</button></div>
+    <div class="opt" style="margin-top:14px"><div><b>Animaciones</b><small id="anim-txt">${ANIM_TXT[C_.animLevel(s.animations)]}</small></div></div>
+    <input type="range" id="anim" min="0" max="2" step="1" value="${C_.animLevel(s.animations)}" aria-label="Nivel de animaciones">
+    <div class="range-lbl"><span>Sin</span><span>Suaves</span><span>Divertidas</span></div></div>
+  <div class="card flat"><h3>Comportamiento</h3>
     <div class="acts">${c === "reset" ? `<div class="small muted" style="width:100%">¿Volver los ajustes a sus valores originales? Tus registros no se modifican.</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="reset-yes">Sí, restablecer</button>`
       : `<button class="btn sm sec2" data-act="reset">Restablecer ajustes</button>`}</div></div>
   <div class="card flat"><h3>Tus datos</h3><div class="small muted">Borra todo para empezar de cero.</div>${wipe}</div>
@@ -509,7 +529,7 @@ const TABS = [["inicio", "Inicio", "home"], ["ingresos", "Ingresos", "income"], 
 
 function render() {
   const auth = st.page === "auth";
-  document.body.classList.toggle("noanim", !S().animations);
+  applyAnim();
   document.body.classList.toggle("is-auth", auth);
   $(".top").classList.toggle("nomonth", auth || !WITH_MONTH.has(st.page));
   $(".top").hidden = auth;
@@ -606,7 +626,7 @@ document.addEventListener("click", async e => {
     case "quiz": {
       const ok = parseAmount($("#q-ans").value) === 250000, m = $("#q-msg");
       m.style.color = ok ? C.green : C.red; m.textContent = ok ? "¡Correcto! Te quedan $250.000." : "Inténtalo de nuevo."; break; }
-    case "anim": S().animations = !S().animations; save(); rerender(); break;
+    case "theme": setTheme(b.dataset.val === "light" ? "light" : "dark"); rerender(); break;
     case "reset": st.confirm = { type: "reset" }; rerender(); break;
     case "reset-yes": db.settings = { ...C_.DEFAULTS }; save(); st.confirm = null; rerender(); break;
 
@@ -639,6 +659,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "cur") { S().currency = e.target.value; save(); rerender(); }
 });
 document.addEventListener("input", e => {
+  if (e.target.id === "anim") { S().animations = Number(e.target.value); applyAnim(); $("#anim-txt").textContent = ANIM_TXT[C_.animLevel(S().animations)]; save(); }
   if (e.target.id === "f-amount") { // vista previa del valor con puntos de miles
     const v = parseAmount(e.target.value), p = $("#f-preview");
     if (p) p.textContent = v > 0 && v <= MAX_AMOUNT ? "→ " + money(v) : "";
