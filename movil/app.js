@@ -190,7 +190,9 @@ function viewInicio() {
   const cap = { POSITIVO: ["+" + money(d.result), "Te sobró dinero"], NEGATIVO: ["-" + money(Math.abs(d.result)), "Te faltó dinero"], NEUTRO: [money(0), "Estás al ras"], "SIN DATOS": [money(0), "Sin datos aún"] }[state];
   const [sState, sCount] = streakInfo(), days = streakDays(sCount), found = alertsOf(d, ratio);
   const R = 88, CIRC = 2 * Math.PI * R;
+  const first = ACC.user && ACC.user.nombre ? esc(ACC.user.nombre.split(" ")[0]) : "";
   return `<section class="page">${avisosHtml()}
+  ${first ? `<div class="hello"><span>Hola, <b>${first}</b> 👋</span><small>Así va tu mes.</small></div>` : ""}
   <div class="hero" style="--c:${accent}">
     <svg class="ring" viewBox="0 0 200 200"><circle class="ring-track" cx="100" cy="100" r="${R}"/>
       <circle class="ring-prog" cx="100" cy="100" r="${R}" transform="rotate(-90 100 100)" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC}" data-ring="${ratio}" data-circ="${CIRC}"/></svg>
@@ -358,16 +360,21 @@ function viewProyeccion() {
     <div class="small dim" style="margin-top:8px">La proyección no crea ni modifica registros.</div></div></section>`;
 }
 
+const GOAL_IDEAS = ["Viaje", "Emergencias", "Celular", "Moto", "Estudios", "Casa"];
 function goalForm() {
   const f = st.form;
-  if (f.mode === "new") return `<div class="form" style="--c:${C.blue}"><h4>NUEVO OBJETIVO</h4><p>Ponle un nombre y define cuánto quieres ahorrar.</p>
-    <input class="field" id="g-name" maxlength="60" placeholder="Nombre del objetivo" autocomplete="off"><input class="field" id="g-target" placeholder="Meta en pesos (ej. 2000000)" inputmode="decimal" autocomplete="off">
-    <div class="err" id="f-err"></div><div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue" data-act="goal-save">Crear objetivo</button></div></div>`;
+  const head = (emoji, title, sub) => `<div class="fun-head"><span class="fun-emoji" aria-hidden="true">${emoji}</span><div><h4>${title}</h4><p>${sub}</p></div></div>`;
+  const money$ = (id, ph) => `<div class="money"><span aria-hidden="true">$</span><input class="field" id="${id}" placeholder="${ph}" inputmode="decimal" autocomplete="off"></div><div class="preview" id="f-preview" aria-live="polite"></div>`;
+  if (f.mode === "new") return `<div class="form fun" style="--c:${C.blue}">${head("🎯", "Nuevo objetivo", "Ponle nombre y define cuánto quieres ahorrar.")}
+    <div class="chips" aria-label="Ideas rápidas">${GOAL_IDEAS.map(t => chip("chip-goal", `data-val="${t}"`, t)).join("")}</div>
+    <label class="lbl" for="g-name">¿Para qué?</label><input class="field" id="g-name" maxlength="60" placeholder="Ej. Viaje a la costa" autocomplete="off">
+    <label class="lbl" for="g-target">¿Cuánto necesitas?</label>${money$("g-target", "0")}
+    <div class="err" id="f-err" role="alert"></div><div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue fun-save" data-act="goal-save">Crear objetivo</button></div></div>`;
   const g = db.goals.find(x => x.id === f.id); if (!g) return "";
-  if (f.mode === "contribute") return `<div class="form" style="--c:${C.blue}"><h4>APORTAR A «${esc(g.name.toUpperCase())}»</h4><p>Faltan ${money(Math.max(g.target - g.saved, 0))} para completar la meta.</p>
-    <input class="field" id="g-amount" placeholder="Valor del aporte" inputmode="decimal" autocomplete="off"><div class="err" id="f-err"></div>
-    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue" data-act="goal-contribute" data-id="${g.id}">Guardar aporte</button></div></div>`;
-  return `<div class="form" style="--c:${C.red}"><h4>ELIMINAR «${esc(g.name.toUpperCase())}»</h4><p>El objetivo dejará de mostrarse. Tus ingresos y obligaciones no cambian.</p>
+  if (f.mode === "contribute") return `<div class="form fun" style="--c:${C.blue}">${head("💰", `Aportar a «${esc(g.name)}»`, `Faltan ${money(Math.max(g.target - g.saved, 0))} para completar la meta.`)}
+    <label class="lbl" for="g-amount">¿Cuánto aportas?</label>${money$("g-amount", "0")}<div class="err" id="f-err" role="alert"></div>
+    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue fun-save" data-act="goal-contribute" data-id="${g.id}">Guardar aporte</button></div></div>`;
+  return `<div class="form fun" style="--c:${C.red}">${head("🗑️", `Eliminar «${esc(g.name)}»`, "El objetivo dejará de mostrarse. Tus ingresos y obligaciones no cambian.")}
     <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn danger" data-act="goal-delete" data-id="${g.id}">Sí, eliminar</button></div></div>`;
 }
 
@@ -592,6 +599,7 @@ document.addEventListener("click", async e => {
     case "month-prev": st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
     case "month-next": st.month = nextM(st.month); st.form = null; st.confirm = null; render(); break;
     case "chip-concept": { $("#f-concept").value = b.dataset.val; pick(b); $("#f-concept").focus(); break; }
+    case "chip-goal": { $("#g-name").value = b.dataset.val; pick(b); $("#g-name").focus(); break; }
     case "chip-type": $("#f-type").value = b.dataset.val; pick(b); applyTypeState(); break;
     case "chip-start": $("#f-start").value = b.dataset.val; pick(b); break;
     case "chip-dur": $("#f-dur").value = b.dataset.val; pick(b); break;
@@ -660,7 +668,7 @@ document.addEventListener("change", e => {
 });
 document.addEventListener("input", e => {
   if (e.target.id === "anim") { S().animations = Number(e.target.value); applyAnim(); $("#anim-txt").textContent = ANIM_TXT[C_.animLevel(S().animations)]; save(); }
-  if (e.target.id === "f-amount") { // vista previa del valor con puntos de miles
+  if (["f-amount", "g-target", "g-amount"].includes(e.target.id)) { // vista previa del valor con puntos de miles
     const v = parseAmount(e.target.value), p = $("#f-preview");
     if (p) p.textContent = v > 0 && v <= MAX_AMOUNT ? "→ " + money(v) : "";
   }
