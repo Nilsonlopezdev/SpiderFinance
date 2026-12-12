@@ -63,7 +63,7 @@ export function createRepo(pool) {
       one("INSERT INTO eventos (usuario_id, tipo, detalle) VALUES ($1, $2, $3) RETURNING id, usuario_id, tipo, detalle, creado_en",
         [usuarioId, tipo, String(detalle).slice(0, 60)]),
     eventsSince: since =>
-      pool.query("SELECT usuario_id, tipo, detalle, creado_en FROM eventos WHERE creado_en >= $1 ORDER BY creado_en", [since]).then(r => r.rows),
+      pool.query("SELECT usuario_id, tipo, detalle, creado_en FROM eventos WHERE creado_en >= $1 ORDER BY creado_en DESC LIMIT 200000", [since]).then(r => r.rows),
     eventsOf: (usuarioId, limit = 60) =>
       pool.query("SELECT tipo, detalle, creado_en FROM eventos WHERE usuario_id = $1 ORDER BY creado_en DESC LIMIT $2", [usuarioId, limit]).then(r => r.rows),
     deleteOldEvents: () => pool.query("DELETE FROM eventos WHERE creado_en < now() - interval '180 days'"),

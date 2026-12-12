@@ -1,11 +1,11 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "2.1.0";
+const VERSION = "2.6.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const ABBR = ["ene.","feb.","mar.","abr.","may.","jun.","jul.","ago.","sep.","oct.","nov.","dic."];
-const C = { red:"#FF3347", green:"#45E39A", blue:"#73A7FF", amber:"#FFB84D" };
+const C = { red:"var(--red)", green:"var(--green)", blue:"var(--blue)", amber:"var(--amber)" }; // siguen al modo día/noche
 const LOCAL_KEY = "spiderfinance.v1";            // modo local (sin servidor)
 const userKey = u => "spiderfinance.v2.u" + u.id; // copia local de cada cuenta
 
@@ -124,6 +124,7 @@ const S = () => db.settings;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const money = v => C_.money(v, S().currency);
 const parseAmount = C_.parseAmount;
+const MAX_TEXT = 60, MAX_AMOUNT = 1e12; // límites de lo que se acepta al escribir un movimiento
 const { nextM, prevM, parts } = C_;
 const label = k => { const [y, m] = parts(k); return `${MONTHS[m - 1]} ${y}`; };
 const today = () => new Date();
@@ -161,6 +162,10 @@ const IC = {
   chev: '<path d="M9 6l6 6-6 6"/>', back: '<path d="M15 6l-6 6 6 6"/>',
   flame: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z"/>',
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
+  repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/>',
+  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   google: '<path d="M21 12.2c0-.7-.1-1.3-.2-1.9H12v3.6h5a4.3 4.3 0 0 1-1.9 2.8v2.3h3A9 9 0 0 0 21 12.2z"/><path d="M12 21a8.9 8.9 0 0 0 6.1-2.2l-3-2.3a5.6 5.6 0 0 1-8.3-2.9H3.7v2.4A9 9 0 0 0 12 21z"/><path d="M6.8 13.6a5.4 5.4 0 0 1 0-3.4V7.8H3.7a9 9 0 0 0 0 8.2z"/><path d="M12 6.6a4.9 4.9 0 0 1 3.4 1.3l2.6-2.6A8.7 8.7 0 0 0 12 3a9 9 0 0 0-8.3 4.8l3.1 2.4A5.4 5.4 0 0 1 12 6.6z"/>',
 };
@@ -189,7 +194,9 @@ function viewInicio() {
   const cap = { POSITIVO: ["+" + money(d.result), "Te sobró dinero"], NEGATIVO: ["-" + money(Math.abs(d.result)), "Te faltó dinero"], NEUTRO: [money(0), "Estás al ras"], "SIN DATOS": [money(0), "Sin datos aún"] }[state];
   const [sState, sCount] = streakInfo(), days = streakDays(sCount), found = alertsOf(d, ratio);
   const R = 88, CIRC = 2 * Math.PI * R;
+  const first = ACC.user && ACC.user.nombre ? esc(ACC.user.nombre.split(" ")[0]) : "";
   return `<section class="page">${avisosHtml()}
+  ${first ? `<div class="hello"><span>Hola, <b>${first}</b></span><small>Así va tu mes.</small></div>` : ""}
   <div class="hero" style="--c:${accent}">
     <svg class="ring" viewBox="0 0 200 200"><circle class="ring-track" cx="100" cy="100" r="${R}"/>
       <circle class="ring-prog" cx="100" cy="100" r="${R}" transform="rotate(-90 100 100)" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC}" data-ring="${ratio}" data-circ="${CIRC}"/></svg>
@@ -220,29 +227,70 @@ function viewInicio() {
 function recCard(rec, kind, recurrent, total, color) {
   const pct = total ? Math.round(rec.amount / total * 100) : 0;
   const conf = st.confirm && st.confirm.id === rec.id && st.confirm.kind === kind;
-  const msg = recurrent ? "Se desactivará desde el siguiente mes." : "Se eliminará de este mes.";
   const acts = conf
-    ? `<div class="small muted" style="width:100%">${msg} ¿Continuar?</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="confirm-yes">${recurrent ? "Sí, desactivar" : "Sí, eliminar"}</button>`
+    ? (recurrent
+      ? `<div class="small muted" style="width:100%">¿Desde cuándo quieres quitarlo? Los meses anteriores no cambian.</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="confirm-yes" data-from="next">Desde el próximo mes</button><button class="btn sm danger" data-act="confirm-yes" data-from="now">Desde este mes</button>`
+      : `<div class="small muted" style="width:100%">Se eliminará de este mes. ¿Continuar?</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="confirm-yes">Sí, eliminar</button>`)
     : recurrent
-      ? `<button class="btn sm sec2" data-act="edit-rec" data-kind="${kind}" data-id="${rec.id}">Editar próximo mes</button><button class="btn sm danger" data-act="ask" data-kind="${kind}" data-id="${rec.id}" data-rec="1">Desactivar</button>`
+      ? `<button class="btn sm sec2" data-act="edit-rec" data-kind="${kind}" data-id="${rec.id}">Editar próximo mes</button><button class="btn sm danger" data-act="ask" data-kind="${kind}" data-id="${rec.id}" data-rec="1">Quitar</button>`
       : `<button class="btn sm danger" data-act="ask" data-kind="${kind}" data-id="${rec.id}" data-rec="0">Eliminar</button>`;
+  const endTag = recurrent && rec.end ? (rec.end === st.month ? ` <span class="tag">Termina este mes</span>` : ` <span class="tag">Hasta ${label(rec.end)}</span>`) : "";
   const editing = st.form && st.form.mode === "edit" && st.form.id === rec.id && st.form.kind === kind;
-  return `<div class="card rec flat" style="--c:${color}"><div class="row"><div class="sp"><div class="t">${esc(rec.concept)}</div><div class="small muted">${pct}% del total del mes</div></div><div class="a">${money(rec.amount)}</div></div>
+  return `<div class="card rec flat" style="--c:${color}"><div class="row"><div class="sp"><div class="t">${esc(rec.concept)}${endTag}</div><div class="small muted">${pct}% del total del mes</div></div><div class="a">${money(rec.amount)}</div></div>
     ${editing ? formHtml(kind, color) : `<div class="acts">${acts}</div>`}</div>`;
 }
 
+/* Ideas rápidas para el concepto: un toque y se escribe solo. */
+const IDEAS = {
+  income: ["Sueldo", "Freelance", "Ventas", "Regalo", "Inversión", "Otro"],
+  obligation: ["Arriendo", "Comida", "Transporte", "Servicios", "Ocio", "Deuda"],
+};
+const chip = (act, attrs, inner, on) => `<button type="button" class="chip${on ? " on" : ""}" data-act="${act}" ${attrs} aria-pressed="${on ? "true" : "false"}">${inner}</button>`;
+
 function formHtml(kind, color) {
   const f = st.form, inc = kind === "income", edit = f.mode === "edit";
-  const title = edit ? `MODIFICAR DESDE ${label(nextM(st.month)).toUpperCase()}` : "NUEVO " + (inc ? "INGRESO" : "OBLIGACIÓN");
-  const types = inc ? ["Fijo mensual", "Adicional"] : ["Recurrente", "Puntual"];
-  return `<div class="form" style="--c:${color}"><h4>${title}</h4><p>${edit ? "El cambio aplicará desde el siguiente mes." : "Completa los datos del movimiento."}</p>
-    <input class="field" id="f-concept" placeholder="Concepto" value="${edit ? esc(f.concept) : ""}" autocomplete="off">
-    <input class="field" id="f-amount" placeholder="Valor (ej. 850000)" inputmode="decimal" value="${edit ? esc(f.amount) : ""}" autocomplete="off">
-    ${edit ? "" : `<select class="field" id="f-type" data-act-change="type">${types.map(t => `<option>${t}</option>`).join("")}</select>
-    <select class="field" id="f-start"><option>Mes actual</option><option>Mes siguiente</option></select>
-    <input class="field" id="f-dur" placeholder="Duración en meses (opcional)" inputmode="numeric" autocomplete="off">`}
-    <div class="err" id="f-err"></div>
-    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn" data-act="form-save" data-kind="${kind}">Guardar</button></div></div>`;
+  const title = edit ? "Modificar movimiento" : inc ? "Nuevo ingreso" : "Nuevo gasto";
+  const sub = edit ? `El cambio aplica desde ${label(nextM(st.month))}.` : inc ? "Registra el dinero que llega o llegará." : "Anótalo para tenerlo presente en tu mes.";
+  const types = inc
+    ? [["Fijo mensual", "repeat", "Fijo mensual", "Llega cada mes"], ["Adicional", "bolt", "Adicional", "Solo esta vez"]]
+    : [["Recurrente", "repeat", "Recurrente", "Se repite cada mes"], ["Puntual", "bolt", "Puntual", "Solo esta vez"]];
+  const months = [`<option value="">Sin fin (indefinido)</option>`, ...Array.from({ length: 24 }, (_, i) => `<option value="${i + 1}">${i + 1} ${i ? "meses" : "mes"}</option>`)].join("");
+  return `<div class="form fun" style="--c:${color}">
+    <div class="fun-head"><span class="fun-emoji" aria-hidden="true">${ico(inc ? "income" : "wallet")}</span><div><h4>${title}</h4><p>${sub}</p></div></div>
+    ${edit ? "" : `<div class="chips" aria-label="Ideas rápidas">${IDEAS[kind].map(t => chip("chip-concept", `data-val="${t}"`, t)).join("")}</div>`}
+    <label class="lbl" for="f-concept">Concepto</label>
+    <input class="field" id="f-concept" maxlength="60" placeholder="${inc ? "Ej. Pago de la quincena" : "Ej. Recibo de la luz"}" value="${edit ? esc(f.concept) : ""}" autocomplete="off">
+    <label class="lbl" for="f-amount">Valor</label>
+    <div class="money"><span aria-hidden="true">$</span><input class="field" id="f-amount" placeholder="0" inputmode="decimal" value="${edit ? esc(f.amount) : ""}" autocomplete="off"></div>
+    <div class="preview" id="f-preview" aria-live="polite"></div>
+    ${edit ? "" : `<input type="hidden" id="f-type" value="${types[0][0]}"><input type="hidden" id="f-start" value="Mes actual">
+    <div class="lbl">Frecuencia</div>
+    <div class="types">${types.map(([v, ic, t, d], i) => chip("chip-type", `data-val="${v}"`, `<span class="big-e">${ico(ic)}</span><b>${t}</b><small>${d}</small>`, i === 0)).join("")}</div>
+    <div id="f-rec">
+      <div class="lbl">Desde cuándo</div>
+      <div class="chips">${chip("chip-start", 'data-val="Mes actual"', "Este mes", true)}${chip("chip-start", 'data-val="Mes siguiente"', "El próximo mes", false)}</div>
+      <label class="lbl" for="f-dur">Duración</label>
+      <select class="field" id="f-dur" aria-label="Duración en meses">${months}</select>
+    </div>`}
+    <div class="err" id="f-err" role="alert"></div>
+    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn fun-save" data-act="form-save" data-kind="${kind}">${edit ? "Guardar cambios" : inc ? "Guardar ingreso" : "Guardar gasto"}</button></div></div>`;
+}
+
+/** Confeti sutil al guardar: puntos de color que suben y se desvanecen. */
+function burst(kind) {
+  if (C_.animLevel(S().animations) < 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const colors = kind === "income" ? ["var(--green)", "var(--blue)", "var(--purple)"] : ["var(--red)", "var(--amber)", "var(--purple)"];
+  const box = document.createElement("div"); box.className = "burst"; box.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 16; i++) {
+    const el = document.createElement("span");
+    el.style.background = colors[i % colors.length];
+    el.style.setProperty("--dx", `${Math.round((Math.random() - 0.5) * 240)}px`);
+    el.style.setProperty("--dy", `${-80 - Math.round(Math.random() * 150)}px`);
+    el.style.setProperty("--r", `${Math.round((Math.random() - 0.5) * 200)}deg`);
+    el.style.animationDelay = `${Math.round(Math.random() * 100)}ms`;
+    box.appendChild(el);
+  }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 1200);
 }
 
 function viewRecords(kind) {
@@ -252,10 +300,10 @@ function viewRecords(kind) {
   const share = total ? a / total : 0;
   const adding = st.form && st.form.mode === "add" && st.form.kind === kind;
   const lists = [[n1, inc ? d.fixed : d.recurring, true], [n2, inc ? d.extras : d.oneoffs, false]];
-  return `<section class="page">${secTitle(inc ? "Ingresos" : "Obligaciones", "Administra tus movimientos. Los cambios recurrentes aplican desde el siguiente mes.", inc ? "seccion_ingresos" : "seccion_obligaciones")}
+  return `<section class="page">${secTitle(inc ? "Ingresos" : "Obligaciones", "Administra tus movimientos. Editar un recurrente aplica desde el próximo mes; al quitarlo eliges desde cuándo.", inc ? "seccion_ingresos" : "seccion_obligaciones")}
   <div class="kpis">${kpi("Total del mes", money(total), color)}${kpi(n1, money(a))}${kpi(n2, money(b))}</div>
   <div class="card flat"><div class="row"><h3 class="sp" style="margin:0">Composición del mes</h3><b class="small">${total ? `${Math.round(share * 100)}% · ${Math.round((1 - share) * 100)}%` : "Sin movimientos"}</b></div><div style="margin-top:10px">${bar(total ? share : 0, color)}</div></div>
-  <button class="btn block ${adding ? "sec2" : ""}" data-act="add" data-kind="${kind}">${adding ? "✕  Cerrar formulario" : "＋  Agregar " + (inc ? "ingreso" : "obligación")}</button>
+  <button class="btn block ${adding ? "sec2" : ""}" data-act="add" data-kind="${kind}">${adding ? "✕  Cerrar formulario" : "+  Agregar " + (inc ? "ingreso" : "gasto u obligación")}</button>
   ${adding ? formHtml(kind, color) : ""}
   ${lists.map(([name, recs, recurrent]) => `<div class="heading">${name}</div>${recs.length ? recs.map(r => recCard(r, kind, recurrent, total, color)).join("") : '<div class="card empty flat">Sin registros en este periodo.</div>'}`).join("")}
   </section>`;
@@ -265,11 +313,11 @@ function chartSvg(rows) {
   const W = 360, H = 170, pl = 6, pr = 6, pt = 8, pb = 24, top = Math.max(1, ...rows.map(r => Math.max(r[1], r[2])));
   const slot = (W - pl - pr) / rows.length, bw = slot * 0.26, base = H - pb, ph = base - pt;
   let g = "";
-  for (let i = 0; i < 4; i++) g += `<line x1="${pl}" x2="${W - pr}" y1="${pt + ph * i / 3}" y2="${pt + ph * i / 3}" stroke="#18232F"/>`;
+  for (let i = 0; i < 4; i++) g += `<line x1="${pl}" x2="${W - pr}" y1="${pt + ph * i / 3}" y2="${pt + ph * i / 3}" style="stroke:var(--border-soft)"/>`;
   rows.forEach(([k, inc, obl], i) => {
     const cx = pl + slot * (i + .5);
-    [[-bw * .55, inc, C.green], [bw * .55, obl, C.red]].forEach(([o, v, c]) => { if (v > 0) { const h = Math.max(ph * v / top, 3); g += `<rect x="${cx + o - bw / 2}" y="${base - h}" width="${bw}" height="${h}" rx="2.5" fill="${c}"/>`; } });
-    g += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="9" fill="#91A1B4">${ABBR[parts(k)[1] - 1].replace(".", "")}</text>`;
+    [[-bw * .55, inc, C.green], [bw * .55, obl, C.red]].forEach(([o, v, c]) => { if (v > 0) { const h = Math.max(ph * v / top, 3); g += `<rect x="${cx + o - bw / 2}" y="${base - h}" width="${bw}" height="${h}" rx="2.5" style="fill:${c}"/>`; } });
+    g += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="9" style="fill:var(--muted)">${ABBR[parts(k)[1] - 1].replace(".", "")}</text>`;
   });
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" style="stroke:none" role="img" aria-label="Ingresos y obligaciones de los últimos 12 meses">${g}</svg>`;
 }
@@ -319,16 +367,21 @@ function viewProyeccion() {
     <div class="small dim" style="margin-top:8px">La proyección no crea ni modifica registros.</div></div></section>`;
 }
 
+const GOAL_IDEAS = ["Viaje", "Emergencias", "Celular", "Moto", "Estudios", "Casa"];
 function goalForm() {
   const f = st.form;
-  if (f.mode === "new") return `<div class="form" style="--c:${C.blue}"><h4>NUEVO OBJETIVO</h4><p>Ponle un nombre y define cuánto quieres ahorrar.</p>
-    <input class="field" id="g-name" placeholder="Nombre del objetivo" autocomplete="off"><input class="field" id="g-target" placeholder="Meta en pesos (ej. 2000000)" inputmode="decimal" autocomplete="off">
-    <div class="err" id="f-err"></div><div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue" data-act="goal-save">Crear objetivo</button></div></div>`;
+  const head = (emoji, title, sub) => `<div class="fun-head"><span class="fun-emoji" aria-hidden="true">${emoji}</span><div><h4>${title}</h4><p>${sub}</p></div></div>`;
+  const money$ = (id, ph) => `<div class="money"><span aria-hidden="true">$</span><input class="field" id="${id}" placeholder="${ph}" inputmode="decimal" autocomplete="off"></div><div class="preview" id="f-preview" aria-live="polite"></div>`;
+  if (f.mode === "new") return `<div class="form fun" style="--c:${C.blue}">${head(ico("target"), "Nuevo objetivo", "Ponle nombre y define cuánto quieres ahorrar.")}
+    <div class="chips" aria-label="Ideas rápidas">${GOAL_IDEAS.map(t => chip("chip-goal", `data-val="${t}"`, t)).join("")}</div>
+    <label class="lbl" for="g-name">¿Para qué?</label><input class="field" id="g-name" maxlength="60" placeholder="Ej. Viaje a la costa" autocomplete="off">
+    <label class="lbl" for="g-target">¿Cuánto necesitas?</label>${money$("g-target", "0")}
+    <div class="err" id="f-err" role="alert"></div><div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue fun-save" data-act="goal-save">Crear objetivo</button></div></div>`;
   const g = db.goals.find(x => x.id === f.id); if (!g) return "";
-  if (f.mode === "contribute") return `<div class="form" style="--c:${C.blue}"><h4>APORTAR A «${esc(g.name.toUpperCase())}»</h4><p>Faltan ${money(Math.max(g.target - g.saved, 0))} para completar la meta.</p>
-    <input class="field" id="g-amount" placeholder="Valor del aporte" inputmode="decimal" autocomplete="off"><div class="err" id="f-err"></div>
-    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue" data-act="goal-contribute" data-id="${g.id}">Guardar aporte</button></div></div>`;
-  return `<div class="form" style="--c:${C.red}"><h4>ELIMINAR «${esc(g.name.toUpperCase())}»</h4><p>El objetivo dejará de mostrarse. Tus ingresos y obligaciones no cambian.</p>
+  if (f.mode === "contribute") return `<div class="form fun" style="--c:${C.blue}">${head(ico("income"), `Aportar a «${esc(g.name)}»`, `Faltan ${money(Math.max(g.target - g.saved, 0))} para completar la meta.`)}
+    <label class="lbl" for="g-amount">¿Cuánto aportas?</label>${money$("g-amount", "0")}<div class="err" id="f-err" role="alert"></div>
+    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue fun-save" data-act="goal-contribute" data-id="${g.id}">Guardar aporte</button></div></div>`;
+  return `<div class="form fun" style="--c:${C.red}">${head(ico("trash"), `Eliminar «${esc(g.name)}»`, "El objetivo dejará de mostrarse. Tus ingresos y obligaciones no cambian.")}
     <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn danger" data-act="goal-delete" data-id="${g.id}">Sí, eliminar</button></div></div>`;
 }
 
@@ -373,7 +426,7 @@ function viewAuth() {
     <label class="lbl" for="a-email">Correo</label>
     <input class="field" id="a-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" required>
     <label class="lbl" for="a-pass">Contraseña</label>
-    <div class="pass"><input class="field" id="a-pass" type="password" autocomplete="${reg ? "new-password" : "current-password"}" minlength="8" maxlength="128" required>
+    <div class="pass"><input class="field" id="a-pass" type="password" autocomplete="${reg ? "new-password" : "current-password"}" minlength="8" maxlength="72" required>
       <button type="button" class="eye" data-act="toggle-pass" aria-label="Mostrar contraseña">${ico("eye")}</button></div>
     ${reg ? `<div class="small muted">Mínimo 8 caracteres.</div>` : ""}
     <div class="err" id="a-err" role="alert">${esc(st.authNotice || "")}</div>
@@ -429,6 +482,19 @@ function dangerStep(type, title, text, word, btn, extra = "") {
     <div class="acts"><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="${type}">${btn}</button></div></div>`;
 }
 
+const ANIM_TXT = ["Todo quieto: sin movimientos.", "Suaves: barras y transiciones, sin adornos.", "Divertidas: movimiento y pequeñas celebraciones."];
+const theme = () => { try { return localStorage.getItem("sf.theme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } };
+function setTheme(t) {
+  try { localStorage.setItem("sf.theme", t); } catch (e) {}
+  document.documentElement.dataset.theme = t;
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", t === "light" ? "#F4F7FB" : "#070A10");
+}
+function applyAnim() {
+  const lv = C_.animLevel(S().animations);
+  document.body.classList.toggle("noanim", lv === 0);
+  document.body.classList.toggle("softanim", lv === 1);
+}
+
 function viewAjustes() {
   const s = S(), u = ACC.user, c = st.confirm && st.confirm.type;
   const account = ACC.enabled && u ? `<div class="card flat"><h3>Cuenta</h3>
@@ -455,8 +521,15 @@ function viewAjustes() {
     <input type="range" id="thr" min="50" max="100" step="5" value="${s.alert_threshold}" aria-label="Umbral de alerta"></div>
   <div class="card flat"><h3>Formato</h3><div class="opt"><div><b>Símbolo de moneda</b><small>Ejemplo: ${money(1250000)}</small></div>
     <select class="field" id="cur" style="width:110px;margin:0" aria-label="Símbolo de moneda">${CURRENCIES.map(c => `<option ${c === s.currency ? "selected" : ""}>${c}</option>`).join("")}</select></div></div>
-  <div class="card flat"><h3>Comportamiento</h3><div class="opt"><div><b>Animaciones</b><small>Anillo que respira y barras que se llenan.</small></div>
-    <button class="switch" role="switch" aria-checked="${s.animations}" data-act="anim" aria-label="Animaciones"></button></div>
+  <div class="card flat"><h3>Apariencia</h3>
+    <div class="opt"><div><b>Modo</b><small>Noche viene activado hasta que lo cambies.</small></div></div>
+    <div class="seg" role="tablist" aria-label="Modo de color">
+      <button role="tab" aria-selected="${theme() === "dark"}" data-act="theme" data-val="dark">Noche</button>
+      <button role="tab" aria-selected="${theme() === "light"}" data-act="theme" data-val="light">Día</button></div>
+    <div class="opt" style="margin-top:14px"><div><b>Animaciones</b><small id="anim-txt">${ANIM_TXT[C_.animLevel(s.animations)]}</small></div></div>
+    <input type="range" id="anim" min="0" max="2" step="1" value="${C_.animLevel(s.animations)}" aria-label="Nivel de animaciones">
+    <div class="range-lbl"><span>Sin</span><span>Suaves</span><span>Divertidas</span></div></div>
+  <div class="card flat"><h3>Comportamiento</h3>
     <div class="acts">${c === "reset" ? `<div class="small muted" style="width:100%">¿Volver los ajustes a sus valores originales? Tus registros no se modifican.</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="reset-yes">Sí, restablecer</button>`
       : `<button class="btn sm sec2" data-act="reset">Restablecer ajustes</button>`}</div></div>
   <div class="card flat"><h3>Tus datos</h3><div class="small muted">Borra todo para empezar de cero.</div>${wipe}</div>
@@ -470,7 +543,7 @@ const TABS = [["inicio", "Inicio", "home"], ["ingresos", "Ingresos", "income"], 
 
 function render() {
   const auth = st.page === "auth";
-  document.body.classList.toggle("noanim", !S().animations);
+  applyAnim();
   document.body.classList.toggle("is-auth", auth);
   $(".top").classList.toggle("nomonth", auth || !WITH_MONTH.has(st.page));
   $(".top").hidden = auth;
@@ -491,10 +564,14 @@ function render() {
 }
 function rerender(keep = true) { if (st.page === "auth") return; st.keepScroll = keep; render(); }
 
+/** Marca un chip como elegido y suelta los demás de su grupo. */
+function pick(btn) {
+  btn.parentElement.querySelectorAll(".chip").forEach(c => { const on = c === btn; c.classList.toggle("on", on); c.setAttribute("aria-pressed", String(on)); });
+}
 function applyTypeState() {
   const t = $("#f-type"); if (!t) return;
   const rec = ["Recurrente", "Fijo mensual"].includes(t.value);
-  ["#f-start", "#f-dur"].forEach(s => { const el = $(s); if (el) el.disabled = !rec; });
+  const w = $("#f-rec"); if (w) w.hidden = !rec; // inicio y duración solo aplican a lo que se repite
 }
 
 /* ---------- eventos ---------- */
@@ -508,6 +585,8 @@ document.addEventListener("submit", e => {
   if (st.authMode === "registro") {
     const name = $("#a-name").value.trim();
     if (!name) { err.textContent = "Escribe tu nombre."; return; }
+    if (name.length > 80) { err.textContent = "El nombre es demasiado largo."; return; }
+    if (new TextEncoder().encode(pass).length > 72) { err.textContent = "La contraseña es demasiado larga (máximo 72 caracteres)."; return; }
     if (pass.length < 8) { err.textContent = "La contraseña debe tener al menos 8 caracteres."; return; }
     authRun(() => ACC.register(name, email, pass));
   } else {
@@ -526,6 +605,10 @@ document.addEventListener("click", async e => {
     case "google-native": { const err = $("#a-err"); if (err) err.textContent = "Google en la app instalada aún no está configurado (ver README, sección Tiendas)."; break; }
     case "month-prev": st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
     case "month-next": st.month = nextM(st.month); st.form = null; st.confirm = null; render(); break;
+    case "chip-concept": { $("#f-concept").value = b.dataset.val; pick(b); $("#f-concept").focus(); break; }
+    case "chip-goal": { $("#g-name").value = b.dataset.val; pick(b); $("#g-name").focus(); break; }
+    case "chip-type": $("#f-type").value = b.dataset.val; pick(b); applyTypeState(); break;
+    case "chip-start": $("#f-start").value = b.dataset.val; pick(b); break;
     case "add": st.form = st.form && st.form.mode === "add" && st.form.kind === kind ? null : { mode: "add", kind }; st.confirm = null; st.focus = true; rerender(); break;
     case "edit-rec": {
       const r = activeRecurring(kind, st.month).find(x => x.id === id); if (!r) break;
@@ -536,7 +619,7 @@ document.addEventListener("click", async e => {
     case "confirm-no": st.confirm = null; rerender(); break;
     case "confirm-yes": {
       const c = st.confirm; st.confirm = null;
-      if (c.rec) C_.deactivateRecurring(db, c.kind, c.id, nextM(st.month)); else C_.deleteMonthly(db, c.kind, c.id);
+      if (c.rec) C_.deactivateRecurring(db, c.kind, c.id, b.dataset.from === "now" ? st.month : nextM(st.month)); else C_.deleteMonthly(db, c.kind, c.id);
       save(); rerender(); break; }
     case "goal-new": st.form = st.form && st.form.mode === "new" ? null : { mode: "new" }; st.focus = true; rerender(); break;
     case "goal-contrib": st.form = st.form && st.form.mode === "contribute" && st.form.id === id ? null : { mode: "contribute", id }; st.focus = true; rerender(); break;
@@ -544,10 +627,11 @@ document.addEventListener("click", async e => {
     case "goal-save": {
       const name = $("#g-name").value.trim(), t = parseAmount($("#g-target").value);
       if (!name || !(t > 0)) { $("#f-err").textContent = "Escribe un nombre y una meta mayor que cero."; break; }
+      if (name.length > MAX_TEXT || t > MAX_AMOUNT) { $("#f-err").textContent = `Usa un nombre de hasta ${MAX_TEXT} letras y una meta razonable.`; break; }
       C_.addGoal(db, name, t); save(); st.form = null; rerender(); break; }
     case "goal-contribute": {
       const v = parseAmount($("#g-amount").value);
-      if (!(v > 0)) { $("#f-err").textContent = "Escribe un valor mayor que cero."; break; }
+      if (!(v > 0) || v > MAX_AMOUNT) { $("#f-err").textContent = "Escribe un valor mayor que cero y razonable."; break; }
       C_.contribute(db, id, v); save(); st.form = null; rerender(); break; }
     case "goal-delete": C_.removeGoal(db, id); save(); st.form = null; rerender(); break;
     case "aviso-cerrar": {
@@ -556,7 +640,7 @@ document.addEventListener("click", async e => {
     case "quiz": {
       const ok = parseAmount($("#q-ans").value) === 250000, m = $("#q-msg");
       m.style.color = ok ? C.green : C.red; m.textContent = ok ? "¡Correcto! Te quedan $250.000." : "Inténtalo de nuevo."; break; }
-    case "anim": S().animations = !S().animations; save(); rerender(); break;
+    case "theme": setTheme(b.dataset.val === "light" ? "light" : "dark"); rerender(); break;
     case "reset": st.confirm = { type: "reset" }; rerender(); break;
     case "reset-yes": db.settings = { ...C_.DEFAULTS }; save(); st.confirm = null; rerender(); break;
 
@@ -589,6 +673,11 @@ document.addEventListener("change", e => {
   if (e.target.id === "cur") { S().currency = e.target.value; save(); rerender(); }
 });
 document.addEventListener("input", e => {
+  if (e.target.id === "anim") { S().animations = Number(e.target.value); applyAnim(); $("#anim-txt").textContent = ANIM_TXT[C_.animLevel(S().animations)]; save(); }
+  if (["f-amount", "g-target", "g-amount"].includes(e.target.id)) { // vista previa del valor con puntos de miles
+    const v = parseAmount(e.target.value), p = $("#f-preview");
+    if (p) p.textContent = v > 0 && v <= MAX_AMOUNT ? "→ " + money(v) : "";
+  }
   if (e.target.id === "thr") { S().alert_threshold = Number(e.target.value); $("#thr-val").textContent = e.target.value + "%"; save(); }
 });
 window.addEventListener("hashchange", route);
@@ -597,6 +686,8 @@ function saveForm(kind) {
   const f = st.form, name = $("#f-concept").value.trim(), val = parseAmount($("#f-amount").value), err = $("#f-err");
   const bad = "Escribe un concepto y un valor mayor que cero. La duración debe ser un número entero.";
   if (!name || !(val > 0)) { err.textContent = bad; return; }
+  if (name.length > MAX_TEXT) { err.textContent = `El concepto es demasiado largo (máximo ${MAX_TEXT} letras).`; return; }
+  if (val > MAX_AMOUNT) { err.textContent = "Ese valor es demasiado grande."; return; }
   if (f.mode === "edit") {
     if (!C_.editRecurring(db, kind, f.id, name, val, nextM(st.month))) { err.textContent = "Este movimiento termina antes del próximo mes; no se puede modificar."; return; }
   } else if (["Recurrente", "Fijo mensual"].includes($("#f-type").value)) {
@@ -604,7 +695,7 @@ function saveForm(kind) {
     let dur = null; if (raw) { dur = Number(raw); if (!Number.isInteger(dur) || dur <= 0 || dur > 600) { err.textContent = bad; return; } }
     C_.addRecurring(db, kind, name, val, start, dur);
   } else C_.addMonthly(db, kind, st.month, name, val, isoDate());
-  save(); st.form = null; rerender();
+  save(); burst(kind); st.form = null; rerender();
 }
 
 /* ---------- sesión ---------- */
@@ -626,7 +717,38 @@ function signedOut() {
 ACC.onChange(a => { if (!a && st.page !== "auth" && ACC.enabled) signedOut(); });
 
 /* ---------- arranque ---------- */
-if ("serviceWorker" in navigator && !isNative()) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+/* ---------- actualizaciones: avisa y se aplican con un toque, sin tocar tus datos ---------- */
+let swReg = null;
+function showUpdate() {
+  if ($("#update-bar")) return;
+  const bar = document.createElement("div"); bar.id = "update-bar"; bar.className = "update-bar"; bar.setAttribute("role", "status");
+  bar.innerHTML = `<div><b>Hay una versión nueva</b><small>Tus datos no se tocan.</small></div><button class="btn sm" id="update-now">Actualizar</button><button class="x" id="update-later" aria-label="Más tarde">✕</button>`;
+  document.body.appendChild(bar);
+  $("#update-later").onclick = () => bar.remove();
+  $("#update-now").onclick = async () => {
+    const b = $("#update-now"); b.disabled = true; b.textContent = "Actualizando…";
+    try { if (sync.dirty) await push(); } catch (e) {} // primero se envía lo pendiente
+    if (swReg && swReg.waiting) swReg.waiting.postMessage({ type: "SKIP_WAITING" }); else location.reload();
+  };
+}
+if ("serviceWorker" in navigator && !isNative()) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController && !reloading) { reloading = true; location.reload(); } });
+  window.addEventListener("load", async () => {
+    try {
+      swReg = await navigator.serviceWorker.register("sw.js");
+      if (swReg.waiting && navigator.serviceWorker.controller) showUpdate();
+      swReg.addEventListener("updatefound", () => {
+        const w = swReg.installing;
+        if (w) w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) showUpdate(); });
+      });
+      const check = () => swReg.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+      setInterval(check, 30 * 60 * 1000);
+    } catch (e) {}
+  });
+}
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 st.authMode = "login";
 loadLocal();

@@ -98,3 +98,39 @@ test("normalize repara documentos incompletos", () => {
   assert.equal(d.settings.currency, "€");
   assert.equal(C.normalize(null).seq, 1);
 });
+
+test("animLevel acepta el valor viejo (true/false) y los niveles 0 a 2", () => {
+  const C = require("../../movil/core.js");
+  assert.equal(C.animLevel(true), 2);
+  assert.equal(C.animLevel(false), 0);
+  assert.equal(C.animLevel(undefined), 2);
+  assert.equal(C.animLevel(0), 0);
+  assert.equal(C.animLevel(1), 1);
+  assert.equal(C.animLevel(7), 2);
+  assert.equal(C.animLevel("x"), 2);
+});
+
+test("quitar un recurrente desde este mes lo oculta ya, y desde el próximo mes lo deja hasta este mes", () => {
+  const db = C.blank();
+  const a = C.addRecurring(db, "income", "Sueldo", 1000, "2026-06", null);
+  const b = C.addRecurring(db, "income", "Extra", 500, "2026-06", null);
+  C.deactivateRecurring(db, "income", a, "2026-12");           // desde este mes
+  C.deactivateRecurring(db, "income", b, C.nextM("2026-12"));  // desde el próximo
+  const dic = C.activeRecurring(db, "income", "2026-12");
+  assert.deepEqual(dic.map(x => x.concept), ["Extra"], "Sueldo ya no aparece en diciembre");
+  assert.equal(dic[0].end, "2026-12", "Extra se marca como terminando este mes");
+  assert.equal(C.activeRecurring(db, "income", "2026-11").length, 2, "los meses anteriores no cambian");
+  assert.equal(C.activeRecurring(db, "income", "2027-01").length, 0);
+});
+
+test("la versión de la app y la del service worker coinciden (si no, nadie recibe el aviso de actualización)", () => {
+  const fs = require("node:fs");
+  const app = fs.readFileSync(__dirname + "/../../movil/app.js", "utf8").match(/^const VERSION = "([^"]+)"/m)[1];
+  const sw = fs.readFileSync(__dirname + "/../../movil/sw.js", "utf8").match(/const VERSION = "sf-([^"]+)"/)[1];
+  assert.equal(sw, app);
+});
+
+test("sw.js, app.js y cuenta.js tienen sintaxis válida (un error en sw.js deja la app sin actualizaciones)", () => {
+  const { execFileSync } = require("node:child_process");
+  for (const f of ["sw.js", "app.js", "cuenta.js", "core.js", "tema.js"]) execFileSync(process.execPath, ["--check", __dirname + "/../../movil/" + f]);
+});

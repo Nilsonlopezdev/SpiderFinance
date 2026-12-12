@@ -116,3 +116,12 @@ También puedes lanzar la compilación a mano desde **Actions → Compilar Spide
 - Ingresos y obligaciones (recurrentes y puntuales), con formularios dentro de la página.
 - Historial con gráfica de 12 meses, Rachas, Proyección y Objetivos de ahorro.
 - Configuración: umbral de alerta, símbolo de moneda, animaciones y barra lateral.
+
+## Seguridad (resumen)
+
+- Contraseñas con bcrypt; sesiones con token corto + refresh rotativo guardado solo como hash.
+- Límites de intentos por IP, por cuenta y globales; respuestas de la API con `Cache-Control: no-store`.
+- Entradas validadas en la app y en el servidor (longitudes, tipos, forma del JSON, claves peligrosas).
+- El panel en vivo usa un ticket de un solo uso (30 s); el token de sesión no viaja en la URL.
+- La app móvil tiene una política CSP que solo permite sus propios archivos y tu servidor.
+- En la laptop: `sudo chmod 600 /opt/spiderfinance/server/.env` y vuelve a copiar `deploy/spiderfinance-api.service` si lo cambias.

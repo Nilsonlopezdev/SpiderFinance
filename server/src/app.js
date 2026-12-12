@@ -13,6 +13,26 @@ const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 // Hash de relleno: si el correo no existe igual comparamos, para que la respuesta tarde lo mismo.
 const DUMMY_HASH = bcrypt.hashSync("contraseña-de-relleno", 10);
 const MAX_DATA_BYTES = 900_000;
+const MAX_DEPTH = 8, MAX_NODES = 40_000;
+// Quita caracteres de control y marcas < > (el texto se muestra escapado, pero así tampoco se guarda basura).
+const CONTROL_RE = /[\u0000-\u001f\u007f<>]/g;
+export const cleanText = (v, max) => (typeof v === "string" ? v.replace(CONTROL_RE, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+/** Revisa que el documento de datos sea JSON razonable: sin claves peligrosas, poca profundidad y pocos nodos. */
+export function validShape(value) {
+  let nodes = 0;
+  const walk = (v, depth) => {
+    if (++nodes > MAX_NODES || depth > MAX_DEPTH) return false;
+    if (v === null || ["string", "boolean"].includes(typeof v)) return typeof v !== "string" || v.length <= 500;
+    if (typeof v === "number") return Number.isFinite(v);
+    if (Array.isArray(v)) return v.every(x => walk(x, depth + 1));
+    if (typeof v === "object") {
+      return Object.entries(v).every(([k, x]) => k.length <= 40 && !["__proto__", "constructor", "prototype"].includes(k) && walk(x, depth + 1));
+    }
+    return false;
+  };
+  return walk(value, 0);
+}
 
 class HttpError extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
@@ -52,11 +72,30 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     maxAge: 86400,
   }));
   app.use(express.json({ limit: "1mb" }));
+  // Las respuestas de la API (datos financieros, cuentas) nunca deben quedar guardadas en cachés ni proxies.
+  app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  app.use("/api", rateLimit({
+    windowMs: 60 * 1000, limit: config.apiRateLimit ?? 240, standardHeaders: "draft-7", legacyHeaders: false,
+    skip: req => req.path === "/admin/en-vivo",
+    message: { error: "Demasiadas peticiones. Espera un momento." },
+  }));
 
   const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, limit: config.authRateLimit ?? 20,
     standardHeaders: "draft-7", legacyHeaders: false,
     message: { error: "Demasiados intentos. Espera unos minutos y vuelve a intentarlo." },
+  });
+
+  // Límite por cuenta (además del de IP): frena adivinar la contraseña de un correo desde muchas IP.
+  const emailLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, limit: config.loginPerEmailLimit ?? 10, standardHeaders: false, legacyHeaders: false,
+    keyGenerator: req => "em:" + String(req.body?.email || "").trim().toLowerCase().slice(0, 254),
+    validate: { keyGeneratorIpFallback: false },
+    message: { error: "Demasiados intentos con esta cuenta. Espera unos minutos." },
+  });
+  const refreshLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: "draft-7", legacyHeaders: false,
+    message: { error: "Demasiados intentos. Espera unos minutos." },
   });
 
   /* ---------- utilidades ---------- */
@@ -81,7 +120,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
 
   const cleanEmail = v => {
     const email = typeof v === "string" ? v.trim().toLowerCase() : "";
-    if (!EMAIL_RE.test(email)) fail(400, "Escribe un correo válido.");
+    if (email.length > 254 || !EMAIL_RE.test(email)) fail(400, "Escribe un correo válido.");
     return email;
   };
 
@@ -101,7 +140,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
       const existing = await repo.userByEmail(email);
       if (existing) user = await repo.linkProvider(existing.id, provider, info.sub);
       else {
-        const nombre = String(req.body?.nombre || info.nombre || "").trim().slice(0, 80);
+        const nombre = cleanText(req.body?.nombre || info.nombre || "", 80);
         user = await repo.createUser({ email, nombre, [provider === "apple" ? "appleSub" : "googleSub"]: info.sub });
         created = true;
       }
@@ -115,18 +154,20 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   app.post("/api/auth/registro", authLimiter, h(async (req, res) => {
     const email = cleanEmail(req.body?.email);
     const password = req.body?.password;
-    const nombre = typeof req.body?.nombre === "string" ? req.body.nombre.trim().slice(0, 80) : "";
+    const nombre = cleanText(req.body?.nombre, 80);
     if (typeof password !== "string" || password.length < 8) fail(400, "La contraseña debe tener al menos 8 caracteres.");
-    if (password.length > 128) fail(400, "La contraseña es demasiado larga.");
+    // bcrypt solo lee los primeros 72 bytes: más largo no suma seguridad y se prestaría a confusión.
+    if (Buffer.byteLength(password) > 72) fail(400, "La contraseña es demasiado larga (máximo 72 caracteres).");
+    if (password.toLowerCase() === email || /^(.)\1+$/.test(password)) fail(400, "Elige una contraseña menos obvia.");
     if (!nombre) fail(400, "Escribe tu nombre.");
     if (await repo.userByEmail(email)) fail(409, "Ya existe una cuenta con ese correo. Inicia sesión.");
     const user = await repo.createUser({ email, nombre, passwordHash: await bcrypt.hash(password, 12) });
     await session(res, user, 201);
   }));
 
-  app.post("/api/auth/login", authLimiter, h(async (req, res) => {
+  app.post("/api/auth/login", authLimiter, emailLimiter, h(async (req, res) => {
     const email = cleanEmail(req.body?.email);
-    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    const password = typeof req.body?.password === "string" ? req.body.password.slice(0, 200) : "";
     const user = await repo.userByEmail(email);
     const ok = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
     if (!user || !user.password_hash || !ok) fail(401, "Correo o contraseña incorrectos.");
@@ -136,7 +177,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   app.post("/api/auth/google", authLimiter, h((req, res) => providerLogin("google", verifyGoogle, req, res)));
   app.post("/api/auth/apple", authLimiter, h((req, res) => providerLogin("apple", verifyApple, req, res)));
 
-  app.post("/api/auth/refresh", authLimiter, h(async (req, res) => {
+  app.post("/api/auth/refresh", refreshLimiter, h(async (req, res) => {
     const r = await tokens.rotate(req.body?.refresh);
     if (!r) fail(401, "Tu sesión expiró. Vuelve a iniciar sesión.");
     const user = await repo.userById(r.usuarioId);
@@ -175,6 +216,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     if (!datos || typeof datos !== "object" || Array.isArray(datos)) fail(400, "Datos inválidos.");
     if (!Number.isInteger(version) || version < 0) fail(400, "Versión inválida.");
     if (Buffer.byteLength(JSON.stringify(datos)) > MAX_DATA_BYTES) fail(413, "Tus datos superan el tamaño permitido.");
+    if (!validShape(datos)) fail(400, "Datos inválidos.");
     const nueva = await repo.saveData(req.user.id, datos, version);
     if (nueva === null) {
       // Otro dispositivo guardó antes: devolvemos lo último para que el teléfono se actualice.
@@ -202,7 +244,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   }));
 
   /* ---------- administrador ---------- */
-  mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger });
+  mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText });
   app.use("/admin", express.static(fileURLToPath(new URL("../admin/", import.meta.url)), { index: "index.html", maxAge: "1h" }));
 
   /* ---------- errores ---------- */

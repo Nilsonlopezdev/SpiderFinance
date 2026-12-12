@@ -44,6 +44,7 @@ const server = app.listen(config.port, config.host, () => {
   console.log(`Panel de administrador: http://${config.host}:${config.port}/admin/`);
 });
 
+process.on("unhandledRejection", err => console.error("Error no controlado:", err?.message || err));
 const stop = () => server.close(() => pool.end().then(() => process.exit(0)));
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
