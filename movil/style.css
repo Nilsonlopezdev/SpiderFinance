@@ -309,3 +309,31 @@ select.field#f-dur{margin-top:6px}
 .update-bar>div{flex:1;min-width:0}.update-bar b{display:block;font-size:14px}.update-bar small{color:var(--muted);font-size:12px}
 .update-bar .x{width:30px;height:30px;border-radius:50%;color:var(--muted)}
 body.noanim .update-bar{animation:none}
+
+/* ---------- más movimiento (solo al entrar a una pantalla) ---------- */
+@keyframes enter-up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@keyframes enter-pop{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+@keyframes breathe-art{0%,100%{transform:scale(1)}50%{transform:scale(1.025)}}
+@keyframes flicker{0%,100%{transform:scale(1) rotate(0)}30%{transform:scale(1.12) rotate(-4deg)}60%{transform:scale(.96) rotate(3deg)}}
+@keyframes tab-pop{0%{transform:scale(.7)}60%{transform:translateY(-4px) scale(1.18)}100%{transform:translateY(-2px) scale(1.1)}}
+#view.enter .page>*{animation:enter-up .5s cubic-bezier(.2,.8,.2,1) both}
+#view.enter .page>*:nth-child(1){animation-delay:0s}  #view.enter .page>*:nth-child(2){animation-delay:.05s}
+#view.enter .page>*:nth-child(3){animation-delay:.1s} #view.enter .page>*:nth-child(4){animation-delay:.15s}
+#view.enter .page>*:nth-child(5){animation-delay:.2s} #view.enter .page>*:nth-child(6){animation-delay:.25s}
+#view.enter .page>*:nth-child(7){animation-delay:.3s} #view.enter .page>*:nth-child(n+8){animation-delay:.35s}
+#view.enter .hero{animation-name:enter-pop}
+.hero .art{animation:breathe-art 6s ease-in-out infinite}
+.pill svg{animation:flicker 2.8s ease-in-out infinite;transform-origin:50% 80%}
+.tab svg{transition:transform .25s cubic-bezier(.3,1.6,.5,1)}
+.tab.on svg{transform:translateY(-2px) scale(1.1);animation:tab-pop .45s cubic-bezier(.3,1.6,.5,1)}
+.card.link,.kpi,.card.rec{transition:transform .15s,border-color .2s,background .2s}
+.card.link:active,.kpi:active,.card.rec:active{transform:scale(.985)}
+.btn{transition:filter .15s,transform .12s,box-shadow .2s}
+.btn:not(:disabled):hover{box-shadow:0 6px 16px color-mix(in srgb,var(--red) 28%,transparent)}
+/* "Suaves": entradas rápidas y sin adornos que se repiten */
+body.softanim #view.enter .page>*{animation-duration:.22s;animation-delay:0s !important}
+body.softanim .hero .art,body.softanim .pill svg,body.softanim .tab.on svg{animation:none}
+/* "Sin": todo quieto */
+body.noanim #view.enter .page>*,body.noanim .hero .art,body.noanim .pill svg,body.noanim .tab.on svg{animation:none}
+body.noanim .tab svg{transition:none}
+@media (prefers-reduced-motion:reduce){#view.enter .page>*,.hero .art,.pill svg,.tab.on svg{animation:none}.tab svg{transition:none}}

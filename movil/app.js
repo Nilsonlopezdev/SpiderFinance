@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "2.6.0";
+const VERSION = "2.7.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -175,7 +175,7 @@ const img = (n, cls = "", alt = "") => `<img src="assets/${n}.webp" class="${cls
 function setHash(p) { if (location.hash !== "#/" + p) location.hash = "#/" + p; else render(); }
 function route() {
   const p = (location.hash.replace("#/", "") || "inicio");
-  st.page = needsLogin() ? "auth" : (p in PAGES && p !== "auth" ? p : "inicio");
+  st.page = needsLogin() ? "auth" : (p in PAGES && p !== "auth" ? p : "inicio"); st.enter = true;
   if (st.page !== "auth") trackEvent("pantalla", st.page); st.form = null; st.confirm = null; render(); window.scrollTo(0, 0); }
 
 /* ---------- vistas ---------- */
@@ -553,6 +553,9 @@ function render() {
   $("#tabs").innerHTML = auth ? "" : `<div class="tabs-in">${TABS.map(([id, t, i]) => `<button class="tab ${id === group ? "on" : ""}" data-act="go" data-to="${id}" ${id === group ? 'aria-current="page"' : ""}>${ico(i)}<span>${t}</span></button>`).join("")}</div>`;
   const keep = window.scrollY;
   $("#view").innerHTML = VIEWS[st.page]();
+  const entering = st.enter; st.enter = false;
+  $("#view").classList.toggle("enter", !!entering); // las animaciones de entrada solo al cambiar de pantalla o de mes
+  if (entering && C_.animLevel(S().animations) === 2) countUp();
   requestAnimationFrame(() => requestAnimationFrame(() => {
     document.querySelectorAll(".bar i[data-w]").forEach(el => { el.style.width = (parseFloat(el.dataset.w) * 100) + "%"; });
     document.querySelectorAll("[data-ring]").forEach(el => { const c = parseFloat(el.dataset.circ); el.style.strokeDashoffset = c * (1 - Math.max(parseFloat(el.dataset.ring), .02)); });
@@ -561,6 +564,22 @@ function render() {
   const first = $("#view .field"); if (first && st.form && st.focus) { first.focus({ preventScroll: false }); st.focus = false; }
   if (auth) mountGoogleButton();
   applyTypeState();
+}
+/** Los montos grandes suben desde cero al entrar a una pantalla (solo en nivel "Divertidas"). */
+function countUp() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  document.querySelectorAll(".plaque b, .kpi b, .card .big, .card .a, .card .row > b").forEach(el => {
+    const t = el.textContent, m = /^([^\d]*)(\d{1,3}(?:\.\d{3})*)(\D*)$/.exec(t);
+    if (!m || t.includes("%") || el.children.length) return;
+    const target = Number(m[2].replace(/\./g, "")); if (!(target >= 100)) return;
+    const t0 = performance.now(), dur = 650;
+    const step = now => {
+      const k = Math.min(1, (now - t0) / dur), v = Math.round(target * (1 - Math.pow(1 - k, 3)));
+      el.textContent = m[1] + String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + m[3];
+      if (k < 1) requestAnimationFrame(step); else el.textContent = t;
+    };
+    requestAnimationFrame(step);
+  });
 }
 function rerender(keep = true) { if (st.page === "auth") return; st.keepScroll = keep; render(); }
 
@@ -603,8 +622,8 @@ document.addEventListener("click", async e => {
     case "auth-mode": st.authMode = b.dataset.mode; st.authNotice = ""; render(); break;
     case "toggle-pass": { const p = $("#a-pass"); p.type = p.type === "password" ? "text" : "password"; b.setAttribute("aria-label", p.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"); break; }
     case "google-native": { const err = $("#a-err"); if (err) err.textContent = "Google en la app instalada aún no está configurado (ver README, sección Tiendas)."; break; }
-    case "month-prev": st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
-    case "month-next": st.month = nextM(st.month); st.form = null; st.confirm = null; render(); break;
+    case "month-prev": st.enter = true; st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
+    case "month-next": st.enter = true; st.month = nextM(st.month); st.form = null; st.confirm = null; render(); break;
     case "chip-concept": { $("#f-concept").value = b.dataset.val; pick(b); $("#f-concept").focus(); break; }
     case "chip-goal": { $("#g-name").value = b.dataset.val; pick(b); $("#g-name").focus(); break; }
     case "chip-type": $("#f-type").value = b.dataset.val; pick(b); applyTypeState(); break;
