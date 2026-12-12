@@ -232,18 +232,56 @@ function recCard(rec, kind, recurrent, total, color) {
     ${editing ? formHtml(kind, color) : `<div class="acts">${acts}</div>`}</div>`;
 }
 
+/* Ideas rápidas para el concepto: un toque y se escribe solo. */
+const IDEAS = {
+  income: [["💼", "Sueldo"], ["💻", "Freelance"], ["🛍️", "Ventas"], ["🎁", "Regalo"], ["📈", "Inversión"], ["✨", "Otro"]],
+  obligation: [["🏠", "Arriendo"], ["🍔", "Comida"], ["🚌", "Transporte"], ["📱", "Servicios"], ["🎮", "Ocio"], ["💳", "Deuda"]],
+};
+const chip = (act, attrs, inner, on) => `<button type="button" class="chip${on ? " on" : ""}" data-act="${act}" ${attrs} aria-pressed="${on ? "true" : "false"}">${inner}</button>`;
+
 function formHtml(kind, color) {
   const f = st.form, inc = kind === "income", edit = f.mode === "edit";
-  const title = edit ? `MODIFICAR DESDE ${label(nextM(st.month)).toUpperCase()}` : "NUEVO " + (inc ? "INGRESO" : "OBLIGACIÓN");
-  const types = inc ? ["Fijo mensual", "Adicional"] : ["Recurrente", "Puntual"];
-  return `<div class="form" style="--c:${color}"><h4>${title}</h4><p>${edit ? "El cambio aplicará desde el siguiente mes." : "Completa los datos del movimiento."}</p>
-    <input class="field" id="f-concept" maxlength="60" placeholder="Concepto" value="${edit ? esc(f.concept) : ""}" autocomplete="off">
-    <input class="field" id="f-amount" placeholder="Valor (ej. 850000)" inputmode="decimal" value="${edit ? esc(f.amount) : ""}" autocomplete="off">
-    ${edit ? "" : `<select class="field" id="f-type" data-act-change="type">${types.map(t => `<option>${t}</option>`).join("")}</select>
-    <select class="field" id="f-start"><option>Mes actual</option><option>Mes siguiente</option></select>
-    <input class="field" id="f-dur" placeholder="Duración en meses (opcional)" inputmode="numeric" autocomplete="off">`}
-    <div class="err" id="f-err"></div>
-    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn" data-act="form-save" data-kind="${kind}">Guardar</button></div></div>`;
+  const emoji = inc ? "🤑" : "💸";
+  const title = edit ? "¡Vamos a cambiarlo!" : inc ? "¡Nuevo ingreso!" : "¡Nuevo gasto!";
+  const sub = edit ? `El cambio aplica desde ${label(nextM(st.month))}.` : inc ? "Cuéntame qué dinero llegó (o llegará) 🎉" : "Anótalo para que no te pille por sorpresa 👀";
+  const types = inc
+    ? [["Fijo mensual", "🔁", "Fijo mensual", "Llega cada mes"], ["Adicional", "⚡", "Adicional", "Solo esta vez"]]
+    : [["Recurrente", "🔁", "Recurrente", "Se repite cada mes"], ["Puntual", "⚡", "Puntual", "Solo esta vez"]];
+  return `<div class="form fun" style="--c:${color}">
+    <div class="fun-head"><span class="fun-emoji" aria-hidden="true">${emoji}</span><div><h4>${title}</h4><p>${sub}</p></div></div>
+    ${edit ? "" : `<div class="chips" aria-label="Ideas rápidas">${IDEAS[kind].map(([e, t]) => chip("chip-concept", `data-val="${t}"`, `<span>${e}</span>${t}`)).join("")}</div>`}
+    <label class="lbl" for="f-concept">¿Qué es?</label>
+    <input class="field" id="f-concept" maxlength="60" placeholder="${inc ? "Ej. Pago de la quincena" : "Ej. Recibo de la luz"}" value="${edit ? esc(f.concept) : ""}" autocomplete="off">
+    <label class="lbl" for="f-amount">¿Cuánto?</label>
+    <div class="money"><span aria-hidden="true">$</span><input class="field" id="f-amount" placeholder="0" inputmode="decimal" value="${edit ? esc(f.amount) : ""}" autocomplete="off"></div>
+    <div class="preview" id="f-preview" aria-live="polite"></div>
+    ${edit ? "" : `<input type="hidden" id="f-type" value="${types[0][0]}"><input type="hidden" id="f-start" value="Mes actual"><input type="hidden" id="f-dur" value="">
+    <div class="lbl">¿Cada cuánto?</div>
+    <div class="types">${types.map(([v, e, t, d], i) => chip("chip-type", `data-val="${v}"`, `<span class="big-e">${e}</span><b>${t}</b><small>${d}</small>`, i === 0)).join("")}</div>
+    <div id="f-rec">
+      <div class="lbl">¿Desde cuándo?</div>
+      <div class="chips">${chip("chip-start", 'data-val="Mes actual"', "📅 Este mes", true)}${chip("chip-start", 'data-val="Mes siguiente"', "⏭️ El próximo", false)}</div>
+      <div class="lbl">¿Por cuántos meses?</div>
+      <div class="chips">${chip("chip-dur", 'data-val=""', "♾️ Sin fin", true)}${[3, 6, 12, 24].map(n => chip("chip-dur", `data-val="${n}"`, `${n} meses`, false)).join("")}</div>
+    </div>`}
+    <div class="err" id="f-err" role="alert"></div>
+    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn fun-save" data-act="form-save" data-kind="${kind}">${edit ? "Guardar cambios ✅" : inc ? "¡Guardar ingreso! 🎉" : "¡Guardar gasto! 💪"}</button></div></div>`;
+}
+
+/** Lluvia de emojis al guardar: puro adorno, se quita sola. */
+function burst(kind) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const set = kind === "income" ? ["💰", "✨", "🎉", "💚", "🪙"] : ["💪", "✅", "✨", "🧾", "🎯"];
+  const box = document.createElement("div"); box.className = "burst"; box.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 14; i++) {
+    const el = document.createElement("span"); el.textContent = set[i % set.length];
+    el.style.setProperty("--dx", `${Math.round((Math.random() - 0.5) * 260)}px`);
+    el.style.setProperty("--dy", `${-90 - Math.round(Math.random() * 170)}px`);
+    el.style.setProperty("--r", `${Math.round((Math.random() - 0.5) * 120)}deg`);
+    el.style.animationDelay = `${Math.round(Math.random() * 120)}ms`;
+    box.appendChild(el);
+  }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 1300);
 }
 
 function viewRecords(kind) {
@@ -256,7 +294,7 @@ function viewRecords(kind) {
   return `<section class="page">${secTitle(inc ? "Ingresos" : "Obligaciones", "Administra tus movimientos. Los cambios recurrentes aplican desde el siguiente mes.", inc ? "seccion_ingresos" : "seccion_obligaciones")}
   <div class="kpis">${kpi("Total del mes", money(total), color)}${kpi(n1, money(a))}${kpi(n2, money(b))}</div>
   <div class="card flat"><div class="row"><h3 class="sp" style="margin:0">Composición del mes</h3><b class="small">${total ? `${Math.round(share * 100)}% · ${Math.round((1 - share) * 100)}%` : "Sin movimientos"}</b></div><div style="margin-top:10px">${bar(total ? share : 0, color)}</div></div>
-  <button class="btn block ${adding ? "sec2" : ""}" data-act="add" data-kind="${kind}">${adding ? "✕  Cerrar formulario" : "＋  Agregar " + (inc ? "ingreso" : "obligación")}</button>
+  <button class="btn block ${adding ? "sec2" : ""}" data-act="add" data-kind="${kind}">${adding ? "✕  Cerrar formulario" : "✨  Agregar " + (inc ? "ingreso" : "gasto u obligación")}</button>
   ${adding ? formHtml(kind, color) : ""}
   ${lists.map(([name, recs, recurrent]) => `<div class="heading">${name}</div>${recs.length ? recs.map(r => recCard(r, kind, recurrent, total, color)).join("") : '<div class="card empty flat">Sin registros en este periodo.</div>'}`).join("")}
   </section>`;
@@ -492,10 +530,14 @@ function render() {
 }
 function rerender(keep = true) { if (st.page === "auth") return; st.keepScroll = keep; render(); }
 
+/** Marca un chip como elegido y suelta los demás de su grupo. */
+function pick(btn) {
+  btn.parentElement.querySelectorAll(".chip").forEach(c => { const on = c === btn; c.classList.toggle("on", on); c.setAttribute("aria-pressed", String(on)); });
+}
 function applyTypeState() {
   const t = $("#f-type"); if (!t) return;
   const rec = ["Recurrente", "Fijo mensual"].includes(t.value);
-  ["#f-start", "#f-dur"].forEach(s => { const el = $(s); if (el) el.disabled = !rec; });
+  const w = $("#f-rec"); if (w) w.hidden = !rec; // inicio y duración solo aplican a lo que se repite
 }
 
 /* ---------- eventos ---------- */
@@ -529,6 +571,10 @@ document.addEventListener("click", async e => {
     case "google-native": { const err = $("#a-err"); if (err) err.textContent = "Google en la app instalada aún no está configurado (ver README, sección Tiendas)."; break; }
     case "month-prev": st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
     case "month-next": st.month = nextM(st.month); st.form = null; st.confirm = null; render(); break;
+    case "chip-concept": { $("#f-concept").value = b.dataset.val; pick(b); $("#f-concept").focus(); break; }
+    case "chip-type": $("#f-type").value = b.dataset.val; pick(b); applyTypeState(); break;
+    case "chip-start": $("#f-start").value = b.dataset.val; pick(b); break;
+    case "chip-dur": $("#f-dur").value = b.dataset.val; pick(b); break;
     case "add": st.form = st.form && st.form.mode === "add" && st.form.kind === kind ? null : { mode: "add", kind }; st.confirm = null; st.focus = true; rerender(); break;
     case "edit-rec": {
       const r = activeRecurring(kind, st.month).find(x => x.id === id); if (!r) break;
@@ -593,6 +639,10 @@ document.addEventListener("change", e => {
   if (e.target.id === "cur") { S().currency = e.target.value; save(); rerender(); }
 });
 document.addEventListener("input", e => {
+  if (e.target.id === "f-amount") { // vista previa del valor con puntos de miles
+    const v = parseAmount(e.target.value), p = $("#f-preview");
+    if (p) p.textContent = v > 0 && v <= MAX_AMOUNT ? "→ " + money(v) : "";
+  }
   if (e.target.id === "thr") { S().alert_threshold = Number(e.target.value); $("#thr-val").textContent = e.target.value + "%"; save(); }
 });
 window.addEventListener("hashchange", route);
@@ -610,7 +660,7 @@ function saveForm(kind) {
     let dur = null; if (raw) { dur = Number(raw); if (!Number.isInteger(dur) || dur <= 0 || dur > 600) { err.textContent = bad; return; } }
     C_.addRecurring(db, kind, name, val, start, dur);
   } else C_.addMonthly(db, kind, st.month, name, val, isoDate());
-  save(); st.form = null; rerender();
+  save(); burst(kind); st.form = null; rerender();
 }
 
 /* ---------- sesión ---------- */
