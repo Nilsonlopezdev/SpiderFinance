@@ -122,3 +122,15 @@ test("quitar un recurrente desde este mes lo oculta ya, y desde el próximo mes 
   assert.equal(C.activeRecurring(db, "income", "2026-11").length, 2, "los meses anteriores no cambian");
   assert.equal(C.activeRecurring(db, "income", "2027-01").length, 0);
 });
+
+test("la versión de la app y la del service worker coinciden (si no, nadie recibe el aviso de actualización)", () => {
+  const fs = require("node:fs");
+  const app = fs.readFileSync(__dirname + "/../../movil/app.js", "utf8").match(/^const VERSION = "([^"]+)"/m)[1];
+  const sw = fs.readFileSync(__dirname + "/../../movil/sw.js", "utf8").match(/const VERSION = "sf-([^"]+)"/)[1];
+  assert.equal(sw, app);
+});
+
+test("sw.js, app.js y cuenta.js tienen sintaxis válida (un error en sw.js deja la app sin actualizaciones)", () => {
+  const { execFileSync } = require("node:child_process");
+  for (const f of ["sw.js", "app.js", "cuenta.js", "core.js", "tema.js"]) execFileSync(process.execPath, ["--check", __dirname + "/../../movil/" + f]);
+});

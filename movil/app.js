@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "2.1.0";
+const VERSION = "2.6.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -717,7 +717,38 @@ function signedOut() {
 ACC.onChange(a => { if (!a && st.page !== "auth" && ACC.enabled) signedOut(); });
 
 /* ---------- arranque ---------- */
-if ("serviceWorker" in navigator && !isNative()) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+/* ---------- actualizaciones: avisa y se aplican con un toque, sin tocar tus datos ---------- */
+let swReg = null;
+function showUpdate() {
+  if ($("#update-bar")) return;
+  const bar = document.createElement("div"); bar.id = "update-bar"; bar.className = "update-bar"; bar.setAttribute("role", "status");
+  bar.innerHTML = `<div><b>Hay una versión nueva</b><small>Tus datos no se tocan.</small></div><button class="btn sm" id="update-now">Actualizar</button><button class="x" id="update-later" aria-label="Más tarde">✕</button>`;
+  document.body.appendChild(bar);
+  $("#update-later").onclick = () => bar.remove();
+  $("#update-now").onclick = async () => {
+    const b = $("#update-now"); b.disabled = true; b.textContent = "Actualizando…";
+    try { if (sync.dirty) await push(); } catch (e) {} // primero se envía lo pendiente
+    if (swReg && swReg.waiting) swReg.waiting.postMessage({ type: "SKIP_WAITING" }); else location.reload();
+  };
+}
+if ("serviceWorker" in navigator && !isNative()) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController && !reloading) { reloading = true; location.reload(); } });
+  window.addEventListener("load", async () => {
+    try {
+      swReg = await navigator.serviceWorker.register("sw.js");
+      if (swReg.waiting && navigator.serviceWorker.controller) showUpdate();
+      swReg.addEventListener("updatefound", () => {
+        const w = swReg.installing;
+        if (w) w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) showUpdate(); });
+      });
+      const check = () => swReg.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+      setInterval(check, 30 * 60 * 1000);
+    } catch (e) {}
+  });
+}
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 st.authMode = "login";
 loadLocal();
