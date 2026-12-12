@@ -46,7 +46,7 @@
     for (const r of db.rec[kind]) {
       if (r.start > month || (r.end && r.end < month)) continue;
       const v = r.versions.find(v => v.from <= month && (!v.to || v.to >= month));
-      if (v) out.push({ id: r.id, concept: v.concept, amount: v.amount });
+      if (v) out.push({ id: r.id, concept: v.concept, amount: v.amount, end: r.end || null });
     }
     return out;
   }

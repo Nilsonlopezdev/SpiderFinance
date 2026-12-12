@@ -202,7 +202,8 @@ a{color:var(--blue)}
 .fun-head h4{margin:0;font-size:20px;letter-spacing:0}
 .fun-head p{margin:2px 0 0;font-size:13px}
 .fun-emoji{width:54px;height:54px;border-radius:18px;display:grid;place-items:center;font-size:30px;flex:none;
-  background:color-mix(in srgb,var(--c) 25%,var(--panel));animation:wiggle 2.4s ease-in-out infinite}
+  background:color-mix(in srgb,var(--c) 20%,var(--panel));color:var(--c)}
+.fun-emoji svg{width:26px;height:26px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 4px}
 .chip{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:0 14px;border-radius:999px;font-size:14px;font-weight:700;
   background:var(--panel);border:1.5px solid var(--border);color:var(--text);transition:transform .15s cubic-bezier(.3,1.6,.5,1),background .2s,border-color .2s}
@@ -212,7 +213,7 @@ a{color:var(--blue)}
 .types .chip{flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:12px 8px;border-radius:18px;text-align:center}
 .types .chip small{font-weight:500;color:var(--muted);font-size:12px}
 .types .chip.on small{color:var(--text)}
-.big-e{font-size:26px;line-height:1.1}
+.big-e{display:block;line-height:1;color:var(--c)}.big-e svg{width:24px;height:24px}
 .money{position:relative}
 .money>span{position:absolute;left:16px;top:50%;transform:translateY(-50%);font-size:24px;font-weight:800;color:var(--c);pointer-events:none}
 .money .field{min-height:64px;padding-left:40px;font-size:28px;font-weight:800;border-radius:18px;border:2px solid var(--border)}
@@ -224,7 +225,7 @@ a{color:var(--blue)}
 .form.fun .row{gap:10px;justify-content:stretch;margin-top:12px}
 .form.fun .row .btn.sec2{min-height:50px;border-radius:16px}
 .burst{position:fixed;left:50%;bottom:30%;z-index:60;pointer-events:none}
-.burst span{position:absolute;font-size:26px;opacity:0;animation:fly 1.1s ease-out forwards}
+.burst span{position:absolute;width:9px;height:9px;border-radius:3px;opacity:0;animation:fly 1.1s ease-out forwards}
 @keyframes fun-in{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
 @keyframes wiggle{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg) scale(1.06)}}
 @keyframes fly{0%{opacity:1;transform:translate(0,0) scale(.6)}100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r)) scale(1.2)}}
@@ -286,3 +287,7 @@ body.noanim .chip,body.noanim .btn,body.noanim .switch,body.noanim .switch::afte
 @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
 body.noanim .auth-hero img,body.noanim #auth-form,body.softanim .auth-hero img{animation:none}
 @media (prefers-reduced-motion:reduce){.auth-hero img,#auth-form{animation:none}}
+
+.tag{display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;vertical-align:middle;
+  background:color-mix(in srgb,var(--amber) 22%,transparent);color:var(--amber)}
+select.field#f-dur{margin-top:6px}

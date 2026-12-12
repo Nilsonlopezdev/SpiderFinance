@@ -109,3 +109,16 @@ test("animLevel acepta el valor viejo (true/false) y los niveles 0 a 2", () => {
   assert.equal(C.animLevel(7), 2);
   assert.equal(C.animLevel("x"), 2);
 });
+
+test("quitar un recurrente desde este mes lo oculta ya, y desde el próximo mes lo deja hasta este mes", () => {
+  const db = C.blank();
+  const a = C.addRecurring(db, "income", "Sueldo", 1000, "2026-06", null);
+  const b = C.addRecurring(db, "income", "Extra", 500, "2026-06", null);
+  C.deactivateRecurring(db, "income", a, "2026-12");           // desde este mes
+  C.deactivateRecurring(db, "income", b, C.nextM("2026-12"));  // desde el próximo
+  const dic = C.activeRecurring(db, "income", "2026-12");
+  assert.deepEqual(dic.map(x => x.concept), ["Extra"], "Sueldo ya no aparece en diciembre");
+  assert.equal(dic[0].end, "2026-12", "Extra se marca como terminando este mes");
+  assert.equal(C.activeRecurring(db, "income", "2026-11").length, 2, "los meses anteriores no cambian");
+  assert.equal(C.activeRecurring(db, "income", "2027-01").length, 0);
+});
