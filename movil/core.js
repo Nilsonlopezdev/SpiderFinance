@@ -32,7 +32,7 @@
       seq: Number.isInteger(d.seq) && d.seq > 0 ? d.seq : 1,
       rec: { income: (d.rec && d.rec.income) || [], obligation: (d.rec && d.rec.obligation) || [] },
       one: { income: (d.one && d.one.income) || [], obligation: (d.one && d.one.obligation) || [] },
-      goals: d.goals || [],
+      goals: (d.goals || []).map(g => ({ ...g, rules: Array.isArray(g.rules) ? g.rules : [], log: Array.isArray(g.log) ? g.log : [] })),
       settings: { ...DEFAULTS, ...(d.settings || {}) },
     };
   }
@@ -58,7 +58,12 @@
     const sum = a => a.reduce((t, x) => t + x.amount, 0);
     const fixed_total = sum(fixed), extra_total = sum(extras), rec_total = sum(recurring), one_total = sum(oneoffs);
     const income = fixed_total + extra_total, obligations = rec_total + one_total;
-    return { fixed, extras, recurring, oneoffs, fixed_total, extra_total, rec_total, one_total, income, obligations, result: income - obligations };
+    const goals = activeGoals(db);
+    const ahorro_auto = goals.reduce((t, g) => t + autoAmountIn(db, g, month), 0);
+    const ahorro_manual = goals.reduce((t, g) => t + (g.log || []).filter(x => x.month === month).reduce((a, x) => a + x.amount, 0), 0);
+    const ahorro = ahorro_auto + ahorro_manual, result = income - obligations;
+    // El ahorro no es un gasto: no cambia el resultado ni el % comprometido, pero sí el dinero disponible.
+    return { fixed, extras, recurring, oneoffs, fixed_total, extra_total, rec_total, one_total, income, obligations, result, ahorro_auto, ahorro_manual, ahorro, available: result - ahorro };
   }
 
   function addRecurring(db, kind, concept, amount, start, duration) {
@@ -110,11 +115,92 @@
     db.goals = [];
   }
 
-  /* ---------- objetivos ---------- */
-  function addGoal(db, name, target) { const id = nid(db); db.goals.push({ id, name, target, saved: 0, active: true }); return id; }
-  function contribute(db, id, amount) { const g = db.goals.find(x => x.id === id); if (g) g.saved += amount; return !!g; }
-  function removeGoal(db, id) { const g = db.goals.find(x => x.id === id); if (g) g.active = false; return !!g; }
+  /* ---------- objetivos y ahorro ---------- */
   const activeGoals = db => db.goals.filter(g => g.active !== false);
+  const monthsBetween = (from, to) => { const out = []; for (let m = from, i = 0; m <= to && i < 600; m = nextM(m), i++) out.push(m); return out; };
+
+  function addGoal(db, name, target) {
+    const id = nid(db);
+    db.goals.push({ id, name, target, saved: 0, active: true, rules: [], log: [] });
+    return id;
+  }
+
+  /** Aporte voluntario. Con `month` queda anotado y descuenta del dinero disponible de ese mes. */
+  function contribute(db, id, amount, month = null, date = null) {
+    const g = db.goals.find(x => x.id === id); if (!g) return false;
+    if (month) { g.log = g.log || []; g.log.push({ id: nid(db), month, date, amount }); } else g.saved += amount;
+    return true;
+  }
+
+  /** Dinero que el descuento automático de una meta aparta en un mes (nunca más que el ingreso elegido). */
+  function autoAmountIn(db, g, month) {
+    let total = 0;
+    for (const r of g.rules || []) {
+      if (r.from > month || (r.to && r.to < month)) continue;
+      const inc = activeRecurring(db, "income", month).find(x => x.id === r.incomeId);
+      if (inc) total += Math.min(r.amount, inc.amount);
+    }
+    return total;
+  }
+  const autoTotal = (db, g, upto) => {
+    let t = 0;
+    for (const r of g.rules || []) for (const m of monthsBetween(r.from, r.to && r.to < upto ? r.to : upto)) t += autoAmountIn(db, { rules: [r] }, m);
+    return t;
+  };
+
+  /** Lo ahorrado en una meta hasta `upto`: base + aportes y retiros + descuentos automáticos. */
+  function goalSaved(db, g, upto = keyOf(new Date())) {
+    const logged = (g.log || []).filter(x => x.month <= upto).reduce((t, x) => t + x.amount, 0);
+    return (g.saved || 0) + logged + autoTotal(db, g, upto);
+  }
+
+  /** Saca dinero del ahorro. No deja retirar más de lo que hay. */
+  function withdraw(db, id, amount, month, date = null) {
+    const g = db.goals.find(x => x.id === id);
+    if (!g || !(amount > 0) || amount > goalSaved(db, g, month) + 0.005) return false;
+    g.log = g.log || []; g.log.push({ id: nid(db), month, date, amount: -amount });
+    return true;
+  }
+
+  /** Cierra la regla vigente desde `effective` (los meses anteriores no cambian). */
+  function closeRules(g, effective) {
+    g.rules = (g.rules || []).filter(r => !(r.from >= effective && (!r.to || r.to >= effective)));
+    for (const r of g.rules) if (!r.to || r.to >= effective) r.to = prevM(effective);
+  }
+
+  /** Dinero del ingreso fijo que ya está comprometido con otras metas en un mes. */
+  function allocated(db, incomeId, month, exceptGoalId = null) {
+    let t = 0;
+    for (const g of activeGoals(db)) if (g.id !== exceptGoalId) for (const r of g.rules || []) if (r.incomeId === incomeId && r.from <= month && (!r.to || r.to >= month)) t += r.amount;
+    return t;
+  }
+
+  /** Activa o cambia el descuento automático de una meta desde `from`. Devuelve { ok, error }. */
+  function setAuto(db, goalId, incomeId, amount, from) {
+    const g = db.goals.find(x => x.id === goalId);
+    if (!g) return { ok: false, error: "La meta no existe." };
+    if (!(amount > 0)) return { ok: false, error: "Escribe un valor mayor que cero." };
+    const inc = activeRecurring(db, "income", from).find(x => x.id === incomeId);
+    if (!inc) return { ok: false, error: "Elige un ingreso fijo vigente en ese mes." };
+    if (amount + allocated(db, incomeId, from, goalId) > inc.amount) return { ok: false, error: "Ese descuento supera lo que queda libre de ese ingreso." };
+    closeRules(g, from);
+    g.rules.push({ id: nid(db), incomeId, amount, from, to: null });
+    return { ok: true };
+  }
+  function stopAuto(db, goalId, effective) {
+    const g = db.goals.find(x => x.id === goalId); if (!g) return false;
+    closeRules(g, effective); return true;
+  }
+  const currentRule = (g, month) => (g.rules || []).find(r => r.from <= month && (!r.to || r.to >= month)) || null;
+
+  /** Meses que faltan para llegar a la meta. 0 si ya llegaste, null si no hay ritmo de ahorro. */
+  function monthsToGoal(target, saved, monthly, extra = 0) {
+    const left = target - saved - extra;
+    if (left <= 0.005) return 0;
+    return monthly > 0 ? Math.ceil(left / monthly - 1e-9) : null;
+  }
+
+  function removeGoal(db, id) { const g = db.goals.find(x => x.id === id); if (g) g.active = false; return !!g; }
 
   /* ---------- análisis ---------- */
   function history(db, nowKey, n = 18) {
@@ -143,10 +229,26 @@
     return Math.round((t0 - start) / 864e5) + 1;
   }
 
-  function alertsOf(d, ratio, threshold) {
-    const out = [];
-    if (d.result < -0.005) out.push("Tus obligaciones superan tus ingresos en este periodo.");
-    else if (d.income > 0 && ratio >= threshold / 100) out.push(`Tus obligaciones ya usan el ${Math.round(ratio * 100)}% de tus ingresos.`);
+  function alertsOf(d, ratio, threshold, sym = "$") {
+    const out = [], pct = Math.round(ratio * 100), gap = Math.abs(d.result);
+    if (d.income <= 0 && d.obligations > 0) out.push("Tienes obligaciones este mes pero no has registrado ingresos. Agrégalos para ver tu resultado real.");
+    else if (d.income > 0 && ratio >= 1.5) out.push(`Alerta alta: tus obligaciones son el ${pct}% de tus ingresos y te faltan ${money(gap, sym)} para cubrirlas. Revisa primero los gastos recurrentes más grandes.`);
+    else if (d.income > 0 && ratio > 1) out.push(`Estás gastando más de lo que ingresa: llevas el ${pct}% de tus ingresos comprometido y te faltan ${money(gap, sym)}.`);
+    else if (d.income > 0 && ratio >= threshold / 100) out.push(`Tus obligaciones ya usan el ${pct}% de tus ingresos. Te quedan ${money(d.result, sym)} libres este mes.`);
+    return out;
+  }
+
+  /** Sugerencias de uso según los datos del mes. Cada una: { titulo, texto }. */
+  function suggestions(db, month, sym = "$") {
+    const d = monthData(db, month), out = [], ratio = d.income > 0 ? d.obligations / d.income : 0, goals = activeGoals(db);
+    if (!hasRecords(db)) out.push({ titulo: "Empieza por tus ingresos", texto: "Registra primero tu sueldo como ingreso fijo y luego tus obligaciones de cada mes. Con eso la app ya calcula tu resultado." });
+    if (d.income > 0 && ratio > 1) out.push({ titulo: "Tus gastos superan tus ingresos", texto: `Este mes te faltan ${money(d.obligations - d.income, sym)}. Empieza por revisar las obligaciones recurrentes más altas: a veces una sola tarifa o suscripción se puede bajar.` });
+    else if (d.income > 0 && ratio >= 0.8) out.push({ titulo: "Estás cerca del límite", texto: `Llevas el ${Math.round(ratio * 100)}% de tus ingresos comprometido. Evita sumar nuevos gastos fijos hasta que baje del 80%.` });
+    if (d.income > 0 && !goals.length) out.push({ titulo: "Crea una meta de ahorro", texto: "Define algo concreto (un viaje, un fondo de emergencia) y activa un descuento automático desde tu ingreso fijo para ahorrar sin pensarlo." });
+    if (goals.length && !goals.some(g => currentRule(g, month))) out.push({ titulo: "Automatiza tu ahorro", texto: "Tus metas dependen de aportes manuales. Elige un ingreso fijo y deja un descuento mensual: puedes quitarlo cuando quieras." });
+    if (d.income > 0 && d.result > 0 && ratio < 0.8) out.push({ titulo: "Te está sobrando dinero", texto: `Este mes te quedan ${money(d.available, sym)} disponibles. Podrías destinar una parte a tus metas.` });
+    out.push({ titulo: "Cambios en gastos fijos", texto: "Al editar o quitar un movimiento recurrente eliges desde qué mes aplica; los meses anteriores no cambian." });
+    out.push({ titulo: "Tus datos están a salvo", texto: "Tu información se guarda en tu cuenta y la app funciona sin conexión; al volver internet se sincroniza sola." });
     return out;
   }
 
@@ -167,7 +269,7 @@
     DEFAULTS, mk, parts, nextM, prevM, addMonths, keyOf, isoDate,
     blank, normalize, hasRecords, animLevel,
     activeRecurring, monthData, addRecurring, addMonthly, editRecurring, deactivateRecurring, deleteMonthly, deleteAll,
-    addGoal, contribute, removeGoal, activeGoals,
+    addGoal, contribute, removeGoal, activeGoals, goalSaved, withdraw, setAuto, stopAuto, currentRule, allocated, autoAmountIn, monthsToGoal, suggestions,
     history, status, ratioOf, streakInfo, streakDays, alertsOf, money, parseAmount,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
