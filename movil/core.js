@@ -57,13 +57,14 @@
     const oneoffs = db.one.obligation.filter(x => x.month === month).sort((a, b) => b.id - a.id);
     const sum = a => a.reduce((t, x) => t + x.amount, 0);
     const fixed_total = sum(fixed), extra_total = sum(extras), rec_total = sum(recurring), one_total = sum(oneoffs);
-    const income = fixed_total + extra_total, obligations = rec_total + one_total;
+    const income = fixed_total + extra_total;
     const goals = activeGoals(db);
     const ahorro_auto = goals.reduce((t, g) => t + autoAmountIn(db, g, month), 0);
     const ahorro_manual = goals.reduce((t, g) => t + (g.log || []).filter(x => x.month === month).reduce((a, x) => a + x.amount, 0), 0);
-    const ahorro = ahorro_auto + ahorro_manual, result = income - obligations;
-    // El ahorro no es un gasto: no cambia el resultado ni el % comprometido, pero sí el dinero disponible.
-    return { fixed, extras, recurring, oneoffs, fixed_total, extra_total, rec_total, one_total, income, obligations, result, ahorro_auto, ahorro_manual, ahorro, available: result - ahorro };
+    const ahorro = ahorro_auto + ahorro_manual;
+    // El ahorro cuenta como gasto: sube las obligaciones y baja el resultado (un retiro lo devuelve).
+    const obligations = Math.max(rec_total + one_total + ahorro, 0), result = income - obligations;
+    return { fixed, extras, recurring, oneoffs, fixed_total, extra_total, rec_total, one_total, income, obligations, result, ahorro_auto, ahorro_manual, ahorro, available: result };
   }
 
   function addRecurring(db, kind, concept, amount, start, duration) {

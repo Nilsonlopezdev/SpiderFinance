@@ -153,16 +153,16 @@ test("ahorrar 1.000.000 con 200.000 al mes tarda 5 meses y un aporte extra lo ac
   assert.equal(C.monthsToGoal(1000000, 0, 0), null, "sin ritmo no hay fecha");
 });
 
-test("el descuento automático suma cada mes y resta del dinero disponible, no del resultado", () => {
+test("el descuento automático suma cada mes y cuenta como gasto y baja el resultado", () => {
   const { db, bono, meta } = ahorroBase();
   assert.deepEqual(C.setAuto(db, meta, bono, 200000, "2026-01"), { ok: true });
   const g = db.goals[0];
   assert.equal(C.goalSaved(db, g, "2026-05"), 1000000, "enero a mayo = 5 meses");
   const d = C.monthData(db, "2026-03");
-  assert.equal(d.result, 2200000, "el resultado no cambia");
+  assert.equal(d.result, 2000000, "el ahorro baja el resultado");
   assert.equal(d.ahorro, 200000);
   assert.equal(d.available, 2000000);
-  assert.equal(d.obligations, 1000000, "no cuenta como gasto");
+  assert.equal(d.obligations, d.rec_total + d.one_total + 200000);
 });
 
 test("no se puede apartar más de lo que tiene el ingreso elegido", () => {
