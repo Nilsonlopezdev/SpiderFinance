@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "2.9.0";
+const VERSION = "3.0.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -510,6 +510,7 @@ function viewAuth() {
   </form>
   ${ACC.googleClientId || isNative() ? `<div class="or"><span>o</span></div>
     ${isNative() ? `<button class="btn block sec2" data-act="google-native">${ico("google")} Continuar con Google</button>` : `<div id="gbtn" class="gbtn"></div>`}` : ""}
+  <div class="skin-pick"><small>Estilo</small>${skinTabs()}</div>
   <p class="legal">${reg ? "Al crear tu cuenta aceptas la" : "Consulta nuestra"} <a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a>.</p>
   </section>`;
 }
@@ -528,6 +529,40 @@ function mountGoogleButton() {
   }).catch(() => { const t = $("#gbtn"); if (t) t.innerHTML = '<div class="small muted center">No se pudo cargar el botón de Google. Revisa tu conexión.</div>'; });
 }
 
+/* Ventana emergente centrada con el error y cómo corregirlo. */
+function authHelp(message, status) {
+  const m = String(message || "").toLowerCase();
+  if (status === 0) return { t: "Sin conexión", tip: "Revisa que tengas internet o datos móviles y vuelve a intentarlo. Si sigue igual, el servidor puede estar apagado: prueba de nuevo en unos minutos." };
+  if (status === 429) return { t: "Demasiados intentos", tip: "Por seguridad, espera unos minutos antes de intentarlo otra vez." };
+  if (status === 403) return { t: "Cuenta bloqueada", tip: "Si crees que es un error, escribe a soporte y revisamos tu caso." };
+  if (status === 401) return { t: "No pudimos iniciar sesión", tip: "Revisa que el correo esté bien escrito y que la contraseña tenga las mayúsculas y minúsculas correctas. Si no la recuerdas, puedes cambiarla.", extra: ["Recuperar contraseña", "olvide"] };
+  if (status === 409) return { t: "Ese correo ya tiene cuenta", tip: "Inicia sesión con ese correo. Si olvidaste la contraseña, la puedes recuperar.", extra: ["Ir a iniciar sesión", "login"] };
+  if (m.startsWith("escribe tu correo y tu contraseña")) return { t: "Faltan datos", tip: "Completa tu correo y tu contraseña para entrar." };
+  if (m.includes("código")) return { t: "Código incorrecto", tip: "Escribe los 6 números del correo (mira también en spam). Si ya venció, pide otro código." };
+  if (m.includes("contraseña")) return { t: "Revisa tu contraseña", tip: "Usa al menos 8 caracteres, mezcla letras y números y evita claves obvias como 12345678." };
+  if (m.includes("nombre")) return { t: "Falta tu nombre", tip: "Escribe tu nombre (hasta 80 letras)." };
+  if (m.includes("correo")) return { t: "Revisa tu correo", tip: "Escríbelo completo, por ejemplo nombre@gmail.com." };
+  return { t: "Algo salió mal", tip: "Inténtalo de nuevo en un momento. Si se repite, avísanos desde el buzón de sugerencias." };
+}
+function showModal({ title, message, tip, extra }) {
+  closeModal();
+  const back = document.createElement("div"); back.id = "modal"; back.className = "modal-back";
+  back.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="m-t" aria-describedby="m-d">
+    <div class="modal-ico" aria-hidden="true">!</div><h2 id="m-t">${esc(title)}</h2><p id="m-d">${esc(message)}</p>
+    ${tip ? `<div class="modal-tip"><b>Cómo solucionarlo</b><span>${esc(tip)}</span></div>` : ""}
+    <div class="modal-acts">${extra ? `<button type="button" class="btn sec2" data-modal="extra">${esc(extra[0])}</button>` : ""}<button type="button" class="btn" data-modal="ok">Entendido</button></div></div>`;
+  back.addEventListener("click", e => {
+    const a = e.target.closest("[data-modal]");
+    if (a && a.dataset.modal === "extra") { closeModal(); st.authMode = extra[1]; st.authNotice = ""; st.resetStep = 1; render(); }
+    else if (a || e.target === back) closeModal();
+  });
+  document.body.appendChild(back);
+  const ok = back.querySelector('[data-modal="ok"]'); if (ok) ok.focus();
+}
+function closeModal() { const m = $("#modal"); if (m) m.remove(); }
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+function authFail(message, status) { const h = authHelp(message, status); showModal({ title: h.t, message, tip: h.tip, extra: h.extra }); }
+
 async function authRun(fn) {
   const keep = {}; ["a-name", "a-email", "r-code", "r-pass", "a-pass"].forEach(i => { const el = $("#" + i); if (el) keep[i] = el.value; });
   const restore = () => { for (const i in keep) { const el = $("#" + i); if (el && !el.readOnly) el.value = keep[i]; } };
@@ -541,7 +576,7 @@ async function authRun(fn) {
     pull().then(loadAvisos);
   } catch (e) {
     st.busy = false; render(); restore();
-    const err = $("#a-err"); if (err) err.textContent = e.message;
+    authFail(e.message, e.status);
   }
 }
 
@@ -561,11 +596,20 @@ function dangerStep(type, title, text, word, btn, extra = "") {
 }
 
 const ANIM_TXT = ["Todo quieto: sin movimientos.", "Suaves: barras y transiciones, sin adornos.", "Divertidas: movimiento y pequeñas celebraciones."];
+const skin = () => { try { return localStorage.getItem("sf.skin") === "moderno" ? "moderno" : "clasico"; } catch (e) { return "clasico"; } };
+function setSkin(k) {
+  try { localStorage.setItem("sf.skin", k); } catch (e) {}
+  document.documentElement.dataset.skin = k;
+  setTheme(theme());
+}
+const skinTabs = () => `<div class="seg" role="tablist" aria-label="Estilo visual">
+    <button type="button" role="tab" aria-selected="${skin() === "clasico"}" data-act="skin" data-val="clasico">Clásico</button>
+    <button type="button" role="tab" aria-selected="${skin() === "moderno"}" data-act="skin" data-val="moderno">Moderno</button></div>`;
 const theme = () => { try { return localStorage.getItem("sf.theme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } };
 function setTheme(t) {
   try { localStorage.setItem("sf.theme", t); } catch (e) {}
   document.documentElement.dataset.theme = t;
-  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", t === "light" ? "#F4F7FB" : "#070A10");
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", skin() === "moderno" ? (t === "light" ? "#EEF0F4" : "#0B0B0D") : (t === "light" ? "#F4F7FB" : "#070A10"));
 }
 function applyAnim() {
   const lv = C_.animLevel(S().animations);
@@ -600,7 +644,9 @@ function viewAjustes() {
   <div class="card flat"><h3>Formato</h3><div class="opt"><div><b>Símbolo de moneda</b><small>Ejemplo: ${money(1250000)}</small></div>
     <select class="field" id="cur" style="width:110px;margin:0" aria-label="Símbolo de moneda">${CURRENCIES.map(c => `<option ${c === s.currency ? "selected" : ""}>${c}</option>`).join("")}</select></div></div>
   <div class="card flat"><h3>Apariencia</h3>
-    <div class="opt"><div><b>Modo</b><small>Noche viene activado hasta que lo cambies.</small></div></div>
+    <div class="opt"><div><b>Estilo</b><small>Misma app, dos estilos. Cambia al instante.</small></div></div>
+    ${skinTabs()}
+    <div class="opt" style="margin-top:6px"><div><b>Modo</b><small>Noche viene activado hasta que lo cambies.</small></div></div>
     <div class="seg" role="tablist" aria-label="Modo de color">
       <button role="tab" aria-selected="${theme() === "dark"}" data-act="theme" data-val="dark">Noche</button>
       <button role="tab" aria-selected="${theme() === "light"}" data-act="theme" data-val="light">Día</button></div>
@@ -678,17 +724,17 @@ const dErr = t => { const e = $("#d-err"); if (e) e.textContent = t; };
 async function sendResetCode(email) {
   st.busy = true; st.authNotice = ""; render();
   try { await ACC.forgot(email); st.resetEmail = email; st.resetStep = 2; st.busy = false; render(); toast("Código enviado. Revisa tu correo."); }
-  catch (e) { st.busy = false; render(); const err = $("#a-err"); if (err) err.textContent = e.message; }
+  catch (e) { st.busy = false; render(); authFail(e.message, e.status); }
 }
 document.addEventListener("submit", e => {
   if (e.target.id === "reset-form") {
     e.preventDefault();
     const email = $("#r-email").value.trim(), err = $("#a-err");
-    if (st.resetStep !== 2) { if (!email) { err.textContent = "Escribe tu correo."; return; } sendResetCode(email); return; }
+    if (st.resetStep !== 2) { if (!email) { authFail("Escribe tu correo.", 400); return; } sendResetCode(email); return; }
     const code = $("#r-code").value.trim(), pass = $("#r-pass").value;
-    if (!/^\d{6}$/.test(code)) { err.textContent = "El código tiene 6 números."; return; }
-    if (pass.length < 8) { err.textContent = "La contraseña debe tener al menos 8 caracteres."; return; }
-    if (new TextEncoder().encode(pass).length > 72) { err.textContent = "La contraseña es demasiado larga (máximo 72 caracteres)."; return; }
+    if (!/^\d{6}$/.test(code)) { authFail("El código tiene 6 números.", 400); return; }
+    if (pass.length < 8) { authFail("La contraseña debe tener al menos 8 caracteres.", 400); return; }
+    if (new TextEncoder().encode(pass).length > 72) { authFail("La contraseña es demasiado larga (máximo 72 caracteres).", 400); return; }
     authRun(() => ACC.resetPassword(st.resetEmail || email, code, pass));
     return;
   }
@@ -697,13 +743,13 @@ document.addEventListener("submit", e => {
   const email = $("#a-email").value.trim(), pass = $("#a-pass").value, err = $("#a-err");
   if (st.authMode === "registro") {
     const name = $("#a-name").value.trim();
-    if (!name) { err.textContent = "Escribe tu nombre."; return; }
-    if (name.length > 80) { err.textContent = "El nombre es demasiado largo."; return; }
-    if (new TextEncoder().encode(pass).length > 72) { err.textContent = "La contraseña es demasiado larga (máximo 72 caracteres)."; return; }
-    if (pass.length < 8) { err.textContent = "La contraseña debe tener al menos 8 caracteres."; return; }
+    if (!name) { authFail("Escribe tu nombre.", 400); return; }
+    if (name.length > 80) { authFail("El nombre es demasiado largo.", 400); return; }
+    if (new TextEncoder().encode(pass).length > 72) { authFail("La contraseña es demasiado larga (máximo 72 caracteres).", 400); return; }
+    if (pass.length < 8) { authFail("La contraseña debe tener al menos 8 caracteres.", 400); return; }
     authRun(() => ACC.register(name, email, pass));
   } else {
-    if (!email || !pass) { err.textContent = "Escribe tu correo y tu contraseña."; return; }
+    if (!email || !pass) { authFail("Escribe tu correo y tu contraseña.", 400); return; }
     authRun(() => ACC.login(email, pass));
   }
 });
@@ -783,6 +829,7 @@ document.addEventListener("click", async e => {
     case "quiz": {
       const ok = parseAmount($("#q-ans").value) === 250000, m = $("#q-msg");
       m.style.color = ok ? C.green : C.red; m.textContent = ok ? "¡Correcto! Te quedan $250.000." : "Inténtalo de nuevo."; break; }
+    case "skin": setSkin(b.dataset.val === "moderno" ? "moderno" : "clasico"); rerender(); break;
     case "theme": setTheme(b.dataset.val === "light" ? "light" : "dark"); rerender(); break;
     case "reset": st.confirm = { type: "reset" }; rerender(); break;
     case "reset-yes": db.settings = { ...C_.DEFAULTS }; save(); st.confirm = null; rerender(); break;
