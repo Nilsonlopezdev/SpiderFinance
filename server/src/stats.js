@@ -1,5 +1,8 @@
 /* Estadísticas y patrones de uso, calculados a partir de usuarios y eventos.
    Las horas y días se cuentan en la zona horaria de Colombia. */
+import { createRequire } from "node:module";
+// Misma lógica de la app (carpeta movil/ del repositorio): evita calcular dos veces con fórmulas distintas.
+const core = createRequire(import.meta.url)("../../movil/core.js");
 const TZ = "America/Bogota";
 const DAY = 864e5;
 
@@ -63,25 +66,22 @@ export function computeStats({ users, events, now = new Date(), days = 30 }) {
   };
 }
 
-/** Resumen de los datos financieros de un usuario para el panel (mes actual y tamaño). */
+/** Resumen de los datos financieros de un usuario para el panel (mes actual y tamaño).
+ *  Usa la misma lógica que la app (movil/core.js) para que las cifras del panel nunca se separen de las que ve la persona. */
 export function financeSummary(datos, now = new Date()) {
   if (!datos) return null;
   const month = dayKey(now).slice(0, 7);
-  const rec = datos.rec || {}, one = datos.one || {};
-  const activeIn = list => (list || []).map(r => {
-    if (r.start > month || (r.end && r.end < month)) return 0;
-    const v = (r.versions || []).find(v => v.from <= month && (!v.to || v.to >= month));
-    return v ? Number(v.amount) || 0 : 0;
-  }).reduce((a, b) => a + b, 0);
-  const sumMonth = list => (list || []).filter(x => x.month === month).reduce((a, x) => a + (Number(x.amount) || 0), 0);
-  const ingresos = activeIn(rec.income) + sumMonth(one.income);
-  const obligaciones = activeIn(rec.obligation) + sumMonth(one.obligation);
-  const goals = (datos.goals || []).filter(g => g.active !== false);
+  const db = core.normalize(structuredClone(datos));
+  const d = core.monthData(db, month);
+  const rec = db.rec || {}, one = db.one || {};
   return {
     mes: month,
-    ingresos, obligaciones, resultado: ingresos - obligaciones,
+    ingresos: d.income,
+    obligaciones: d.obligations, // incluye el ahorro del mes: cuenta como gasto
+    ahorro: d.ahorro,
+    resultado: d.result,
     registros: (rec.income || []).length + (rec.obligation || []).length + (one.income || []).length + (one.obligation || []).length,
-    objetivos: goals.map(g => ({ nombre: g.name, meta: g.target, ahorrado: g.saved })),
-    moneda: (datos.settings && datos.settings.currency) || "$",
+    objetivos: core.activeGoals(db).map(g => ({ nombre: g.name, meta: g.target, ahorrado: core.goalSaved(db, g) })),
+    moneda: (db.settings && db.settings.currency) || "$",
   };
 }

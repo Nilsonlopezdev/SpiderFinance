@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 /* Pruebas del panel de administrador, bloqueos, eventos de uso y avisos. Ejecuta:  npm test */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -176,4 +177,18 @@ test("actividad reciente por consulta (respaldo del tiempo real)", async () => {
   const nuevos = (await request(app).get(`/api/admin/actividad?despues=${last}`).set(...A)).body.eventos;
   assert.equal(nuevos.length, 1); assert.equal(nuevos[0].tipo, "salir"); assert.equal(nuevos[0].nombre, "ana");
   assert.equal((await request(app).get("/api/admin/actividad").set("Authorization", `Bearer ${ana.access}`)).status, 403);
+});
+
+test("el resumen financiero del panel cuenta el ahorro como gasto y usa lo realmente ahorrado", () => {
+  const C = createRequire(import.meta.url)("../../movil/core.js");
+  const db = C.blank(), now = new Date(), month = C.keyOf(now);
+  C.addRecurring(db, "income", "Sueldo", 3000000, C.addMonths(month, -1), null);
+  C.addRecurring(db, "obligation", "Arriendo", 1000000, C.addMonths(month, -1), null);
+  const gid = C.addGoal(db, "Celular", 1000000);
+  C.contribute(db, gid, 300000, month, C.isoDate(now));
+  const r = financeSummary(db, now);
+  assert.equal(r.ahorro, 300000);
+  assert.equal(r.obligaciones, 1300000);
+  assert.equal(r.resultado, 1700000);
+  assert.deepEqual(r.objetivos, [{ nombre: "Celular", meta: 1000000, ahorrado: 300000 }]);
 });

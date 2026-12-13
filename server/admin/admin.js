@@ -273,7 +273,7 @@
         <div class="card"><h2>Finanzas ${f ? `<span class="note" style="text-transform:none;letter-spacing:0">mes ${f.mes}</span>` : ""}</h2>
           ${f ? `<dl class="dl"><dt>Ingresos</dt><dd class="money" style="color:var(--green)">${money(f.ingresos, sym)}</dd>
             <dt>Obligaciones</dt><dd class="money" style="color:var(--red)">${money(f.obligaciones, sym)}</dd>
-            <dt>Resultado</dt><dd class="money">${money(f.resultado, sym)}</dd><dt>Registros</dt><dd>${f.registros}</dd>
+            ${f.ahorro ? `<dt>Incluye ahorro</dt><dd class="money">${money(f.ahorro, sym)}</dd>` : ""}<dt>Resultado</dt><dd class="money">${money(f.resultado, sym)}</dd><dt>Registros</dt><dd>${f.registros}</dd>
             <dt>Objetivos</dt><dd>${f.objetivos.length ? f.objetivos.map(o => `${esc(o.nombre)}: ${money(o.ahorrado, sym)} de ${money(o.meta, sym)}`).join("<br>") : "Ninguno"}</dd></dl>
             <details class="raw"><summary>Ver datos completos</summary><pre>${esc(JSON.stringify(r.finanzas.datos, null, 2))}</pre></details>`
             : `<div class="empty">Este usuario aún no ha guardado datos.</div>`}
