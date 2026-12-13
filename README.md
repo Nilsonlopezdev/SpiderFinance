@@ -69,11 +69,17 @@ La API escucha solo en `127.0.0.1`. Para publicarla usa **Cloudflare Tunnel** ha
 
 ### Google
 
-En Google Cloud Console → *APIs y servicios* → *Credenciales* crea IDs de cliente OAuth:
-*Aplicación web* (orígenes: tu GitHub Pages), *Android* (paquete `com.nilsonlopez.spiderfinance` + SHA-1) e *iOS*.
-Pon todos en `GOOGLE_CLIENT_IDS` del `.env` y el de *web* en `GOOGLE_CLIENT_ID` de `movil/config.js`.
-El botón web funciona en el navegador. Dentro de la app instalada, Google no permite su botón web:
-hay que añadir un plugin nativo de inicio de sesión (pendiente; la API ya acepta el token).
+En Google Cloud Console (un solo proyecto) crea estos IDs de cliente OAuth:
+
+- **Aplicación web:** su ID va en `GOOGLE_CLIENT_ID` de `movil/config.js` y en `GOOGLE_CLIENT_IDS` del `.env` del servidor.
+  En *Orígenes autorizados de JavaScript* pon tu GitHub Pages (`https://nilsonlopezdev.github.io`).
+- **Android:** paquete `com.nilsonlopez.spiderfinance` y el SHA-1 de la llave con que firmas. Crea uno por cada llave
+  (la de depuración, la de `spiderfinance.jks` y, si usas Play, la de *Firma de apps* de Play Console).
+  Su ID no se pone en ningún archivo: solo identifica la app ante Google.
+
+En la app instalada se usa el plugin `@capgo/capacitor-social-login` (se instala con `npm install` y `npx cap sync`).
+Si la pantalla de consentimiento está en modo *Pruebas*, agrega tu cuenta en *Usuarios de prueba*.
+SHA-1 del APK firmado: `keytool -printcert -jarfile android/app/release/app-release.apk`.
 
 ## Pruebas
 
