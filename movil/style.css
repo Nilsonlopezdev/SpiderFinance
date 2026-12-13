@@ -354,3 +354,103 @@ body.noanim .auth-hero img{animation:none}
 
 .linkbtn{background:none;border:0;padding:6px 0;color:var(--blue);font:inherit;font-weight:700;font-size:13px;cursor:pointer;text-align:left}
 .linkbtn:hover{text-decoration:underline}
+
+/* ventana emergente de errores (centrada) */
+.modal-back{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:20px;background:rgba(4,7,12,.62);backdrop-filter:blur(6px);animation:fadeIn .18s ease both}
+.modal{width:min(100%,360px);background:var(--panel);border:1px solid var(--border);border-radius:24px;padding:22px 20px 18px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.5);animation:popIn .28s cubic-bezier(.2,.9,.3,1.25) both}
+.modal-ico{width:54px;height:54px;margin:0 auto 10px;border-radius:50%;display:grid;place-items:center;background:var(--red-dark);color:var(--red);font:800 28px/1 var(--display)}
+.modal h2{margin:0 0 6px;font:800 20px/1.2 var(--display)}
+.modal p{margin:0;color:var(--muted);font-size:14px}
+.modal-tip{margin:14px 0 4px;padding:12px 14px;border-radius:16px;background:var(--panel2);text-align:left;font-size:13px}
+.modal-tip b{display:block;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.modal-acts{display:flex;gap:10px;margin-top:16px}
+.modal-acts .btn{flex:1;min-height:48px;border-radius:16px}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes popIn{from{opacity:0;transform:scale(.88) translateY(10px)}to{opacity:1;transform:none}}
+body.noanim .modal,body.noanim .modal-back{animation:none}
+.skin-pick{margin-top:16px;text-align:center}
+.skin-pick small{display:block;color:var(--dim);font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px}
+.skin-pick .seg{max-width:260px;margin:0 auto}
+
+/* =====================================================================
+   Estilo "Moderno": mismo contenido y funciones, otra cara.
+   Tarjetas blancas muy redondeadas con sombra suave, tinta negra y
+   barra inferior flotante. Respeta el modo día/noche.
+   ===================================================================== */
+:root[data-skin="moderno"]{--ink:#F5F5F7;--ink-text:#0B0B0D;--radius:26px}
+:root[data-skin="moderno"][data-theme="dark"]{
+  --bg:#0B0B0D; --panel:#151518; --panel2:#1E1E22; --card:#151518; --border:#26262B; --border-soft:#1E1E22;
+  --text:#F5F5F7; --muted:#8E8E99; --dim:#62626C; --blue:#F5F5F7; --blue-dark:#26262B; --purple:#B9B9C6; --purple-dark:#26262B;
+  --red:#FF5468; --red-dark:#2B1519; --green:#3DDC97; --green-dark:#12301F;
+}
+:root[data-skin="moderno"][data-theme="light"]{
+  --ink:#0C0C10; --ink-text:#FFFFFF;
+  --bg:#EEF0F4; --panel:#FFFFFF; --panel2:#F2F3F7; --card:#FFFFFF; --border:#E7E9EF; --border-soft:#EFF0F4;
+  --text:#0C0C10; --muted:#6F7685; --dim:#9AA0AD; --blue:#0C0C10; --blue-dark:#E9EAEF; --purple:#555B6A; --purple-dark:#E9EAEF;
+  --red:#E23A50; --red-dark:#FDECEF; --green:#14A06A; --green-dark:#E3F6EE; --amber:#B7791F;
+}
+:root[data-skin="moderno"] .card,[data-skin="moderno"] .kpi,[data-skin="moderno"] .form{border:0;border-radius:var(--radius);padding:16px}
+:root[data-skin="moderno"][data-theme="light"] .card,[data-skin="moderno"][data-theme="light"] .kpi,[data-skin="moderno"][data-theme="light"] .form{box-shadow:0 12px 32px rgba(30,36,60,.07),0 2px 6px rgba(30,36,60,.04)}
+:root[data-skin="moderno"] .form{box-shadow:inset 0 0 0 2px var(--ink)}
+:root[data-skin="moderno"] .card:active{transform:scale(.99)}
+:root[data-skin="moderno"] .kpi{border-radius:22px}
+:root[data-skin="moderno"] .sec{border-bottom:0;padding-bottom:4px}
+:root[data-skin="moderno"] .sec h1{font-size:30px;letter-spacing:-.02em}
+:root[data-skin="moderno"] .sec img{border-radius:22px}
+:root[data-skin="moderno"] .top{background:linear-gradient(var(--bg) 78%,transparent)}
+:root[data-skin="moderno"] .month{border:0;background:var(--panel)}
+:root[data-skin="moderno"][data-theme="light"] .month{box-shadow:0 6px 18px rgba(30,36,60,.08)}
+:root[data-skin="moderno"] .brand img{border-radius:14px}
+/* botones y campos */
+:root[data-skin="moderno"] .btn{background:var(--ink);color:var(--ink-text);border-radius:18px;min-height:48px}
+:root[data-skin="moderno"] .btn.sm{min-height:38px;border-radius:14px}
+:root[data-skin="moderno"] .btn.sec2{background:var(--panel2);color:var(--text)}
+:root[data-skin="moderno"] .btn.danger{background:var(--red-dark);color:var(--red)}
+:root[data-skin="moderno"] .btn.blue,[data-skin="moderno"] .btn.blue.fun-save{background:var(--ink);color:var(--ink-text)}
+:root[data-skin="moderno"] .field{background:var(--panel2);border:2px solid transparent;border-radius:18px;min-height:50px}
+:root[data-skin="moderno"] .field:focus{border-color:var(--ink);box-shadow:none}
+:root[data-skin="moderno"] .money .field{border:2px solid transparent}
+:root[data-skin="moderno"] .chip{background:var(--panel2);border-color:transparent}
+:root[data-skin="moderno"] .chip.on{background:var(--ink);color:var(--ink-text);border-color:var(--ink)}
+:root[data-skin="moderno"] .seg{background:var(--panel2);border:0;border-radius:20px}
+:root[data-skin="moderno"] .seg button{border-radius:16px}
+:root[data-skin="moderno"] .seg button[aria-selected="true"]{background:var(--ink);color:var(--ink-text)}
+:root[data-skin="moderno"] .switch[aria-checked="true"]{background:var(--ink)}
+:root[data-skin="moderno"] .switch[aria-checked="true"]::after{background:var(--ink-text)}
+:root[data-skin="moderno"] input[type=range]{accent-color:var(--ink)}
+:root[data-skin="moderno"] .bar{height:12px;background:var(--panel2)}
+:root[data-skin="moderno"] .tile-ico{background:var(--panel2);color:var(--ink)}
+:root[data-skin="moderno"] .fun-emoji{background:var(--ink);color:var(--ink-text);box-shadow:none}
+:root[data-skin="moderno"] .step.on{color:var(--ink-text)}
+/* tarjeta negra del estado (como las tarjetas destacadas) */
+:root[data-skin="moderno"] .plaque{background:#0C0C10;border:0;border-radius:24px;color:#F5F5F7;box-shadow:0 14px 34px rgba(0,0,0,.35)}
+:root[data-skin="moderno"][data-theme="dark"] .plaque{background:#1E1E22}
+:root[data-skin="moderno"] .plaque small{color:#9A9AA6}
+:root[data-skin="moderno"] .hero .glow{display:none}
+:root[data-skin="moderno"] .hero .art{border:6px solid var(--panel);box-shadow:0 14px 34px rgba(30,36,60,.14)}
+:root[data-skin="moderno"] .ring-track{stroke:var(--panel2)}
+:root[data-skin="moderno"] .pill{background:var(--panel);border:0;border-radius:24px}
+:root[data-skin="moderno"] .pill svg{color:var(--red)}
+:root[data-skin="moderno"] .tag{background:var(--panel2);color:var(--text)}
+:root[data-skin="moderno"] .notice{background:var(--panel)}
+:root[data-skin="moderno"] .danger-box{border:0;border-radius:20px}
+:root[data-skin="moderno"] .rec::before{border-radius:4px}
+/* barra inferior flotante */
+:root[data-skin="moderno"] .tabs{left:50%;right:auto;transform:translateX(-50%);width:min(calc(100% - 24px),536px);bottom:calc(10px + var(--safe-b));padding:5px;border:0;border-radius:32px;background:var(--panel);backdrop-filter:none;box-shadow:0 16px 40px rgba(0,0,0,.28)}
+:root[data-skin="moderno"][data-theme="light"] .tabs{box-shadow:0 16px 40px rgba(30,36,60,.16)}
+:root[data-skin="moderno"] .tab{height:54px;border-radius:26px;transition:background .2s,color .2s}
+:root[data-skin="moderno"] .tab.on{background:var(--ink);color:var(--ink-text)}
+:root[data-skin="moderno"] .tab.on::before{display:none}
+/* login y ventanas */
+:root[data-skin="moderno"] .auth-hero img{border-radius:28px;box-shadow:0 14px 34px rgba(30,36,60,.18)}
+:root[data-skin="moderno"] .modal{border:0;border-radius:30px}
+:root[data-skin="moderno"] .modal-ico{background:var(--ink);color:var(--ink-text)}
+:root[data-skin="moderno"] .modal-tip{border-radius:20px}
+:root[data-skin="moderno"] .toast{border:0;border-radius:18px;background:var(--ink);color:var(--ink-text)}
+:root[data-skin="moderno"] .linkbtn{color:var(--text);text-decoration:underline}
+:root[data-skin="moderno"] .sec::after{display:none}
+:root[data-skin="moderno"] .form.fun{background:var(--panel);border:0;border-radius:var(--radius)}
+:root[data-skin="moderno"] .form.fun::before,:root[data-skin="moderno"] .form.fun::after{display:none}
+:root[data-skin="moderno"] :focus-visible{outline-color:var(--ink)}
+:root[data-skin="moderno"] .field:focus-visible{outline:0}
+:root[data-skin="moderno"] .kpi{padding:12px 10px}:root[data-skin="moderno"] .kpi b{font-size:14.5px}
