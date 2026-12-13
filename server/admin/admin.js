@@ -77,14 +77,14 @@
   }
 
   /* ---------- estructura ---------- */
-  const VIEWS = [["resumen", "Resumen"], ["usuarios", "Usuarios"], ["avisos", "Avisos"], ["correo", "Correo"]];
+  const VIEWS = [["resumen", "Resumen"], ["usuarios", "Usuarios"], ["buzon", "Buzón"], ["avisos", "Avisos"], ["correo", "Correo"], ["plantillas", "Plantillas"], ["servidor", "Servidor"]];
   let view = "resumen", stats = null, live = [], es = null, statsTimer = null;
 
   function shell() {
     app.innerHTML = `<div class="shell">
       <nav class="side" aria-label="Secciones">
         <div class="mark"><i>S</i><div><b>SpiderFinance</b><small>Administrador</small></div></div>
-        ${VIEWS.map(([k, t]) => `<button class="nav" data-view="${k}">${t}</button>`).join("")}
+        ${VIEWS.map(([k, t]) => `<button class="nav" data-view="${k}">${t}${k === "buzon" ? ` <span class="badge" id="b-buzon" hidden></span>` : ""}</button>`).join("")}
         <div class="grow"></div>
         <div class="who">${esc(auth.usuario.email)}</div>
         <button class="nav" id="logout">Cerrar sesión</button>
@@ -94,10 +94,10 @@
     $("#logout").addEventListener("click", logout);
   }
   function go(v, arg) {
-    view = v;
+    view = v; clearInterval(srvTimer);
     const navKey = v === "usuario" ? "usuarios" : v;
     app.querySelectorAll("[data-view]").forEach(b => { if (b.dataset.view === navKey) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
-    ({ resumen: viewResumen, usuarios: viewUsuarios, avisos: viewAvisos, correo: viewCorreo, usuario: viewUsuario })[v](arg);
+    ({ resumen: viewResumen, usuarios: viewUsuarios, avisos: viewAvisos, correo: viewCorreo, usuario: viewUsuario, buzon: viewBuzon, plantillas: viewPlantillas, servidor: viewServidor })[v](arg);
   }
 
   /* ---------- gráficas ---------- */
@@ -127,25 +127,29 @@
     });
     return `<div class="scroll-x"><div class="heat-wrap"><div class="heat">${h}</div></div></div>`;
   }
-  const NOMBRES = { inicio: "Inicio", ingresos: "Ingresos", obligaciones: "Obligaciones", historial: "Historial", mas: "Más", rachas: "Rachas", proyeccion: "Proyección", objetivos: "Objetivos", juego: "Mini juego", ajustes: "Configuración" };
+  const NOMBRES = { inicio: "Inicio", ingresos: "Ingresos", obligaciones: "Obligaciones", historial: "Historial", mas: "Más", rachas: "Rachas", proyeccion: "Proyección", objetivos: "Objetivos", juego: "Mini juego", ajustes: "Configuración", consejos: "Consejos", sugerencias: "Sugerencias" };
   const bars = rows => {
     if (!rows.length) return `<div class="empty">Aún no hay datos.</div>`;
     const max = rows[0][1];
     return `<div class="bars">${rows.slice(0, 10).map(([k, v]) => `<div class="r"><span>${esc(NOMBRES[k] || k)}</span><div class="t"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div><b>${num(v)}</b></div>`).join("")}</div>`;
   };
+  const ADMIN_TXT = { bloqueo: "bloqueó una cuenta", desbloqueo: "desbloqueó una cuenta", cerro_sesiones: "cerró las sesiones de una cuenta", elimino_usuario: "eliminó la cuenta de", vio_usuario: "consultó los datos de una cuenta", publico_aviso: "publicó un aviso", envio_correo: "envió correos", creo_plantilla: "creó una plantilla", edito_plantilla: "editó una plantilla" };
   const EVT = {
     registro: e => `se registró${e.detalle && e.detalle !== "correo" ? " con " + e.detalle : ""}`,
     login: e => `inició sesión${e.detalle && e.detalle !== "correo" ? " con " + e.detalle : ""}`,
-    abrir: () => "abrió la app", guardar: () => "guardó cambios",
+    logout: () => "cerró sesión", salir: () => "salió de la app",
+    abrir: () => "abrió la app", guardar: e => e.detalle || "guardó cambios",
     pantalla: e => `entró a ${NOMBRES[e.detalle] || e.detalle}`,
-    cuenta_eliminada: () => "Una cuenta fue eliminada por su dueño",
-    admin: e => `acción de administrador: ${e.detalle}`,
+    sugerencia: e => `envió ${e.detalle === "problema" ? "un problema" : "una sugerencia"} al buzón`,
+    cuenta_eliminada: e => e.detalle || "Una cuenta fue eliminada por su dueño",
+    admin: e => { const [accion, ...resto] = String(e.detalle || "").split(" "); return `${ADMIN_TXT[accion] || "acción de administrador (" + accion + ")"}${accion === "elimino_usuario" ? " " + resto.join(" ") : ""}`; },
   };
   const describe = e => (EVT[e.tipo] || (() => e.tipo))(e);
   const feedItem = (e, isNew) => `<li class="${isNew ? "new" : ""}"><time>${hora(e.creado_en)}</time><span>${e.usuario_id ? `<b>${esc(e.nombre || e.email || "Usuario " + e.usuario_id)}</b> ` : ""}${esc(describe(e))}</span></li>`;
 
   /* ---------- resumen ---------- */
-  async function loadStats() { stats = await api("/api/admin/estadisticas"); }
+  function paintBadge(n) { const b = $("#b-buzon"); if (b) { b.hidden = !n; b.textContent = n; } }
+  async function loadStats() { stats = await api("/api/admin/estadisticas"); paintBadge(stats.buzonNuevas); }
   function paintResumen() {
     if (view !== "resumen" || !stats) return;
     const t = stats.totales;
@@ -197,21 +201,24 @@
   }
 
   /* ---------- usuarios ---------- */
-  let uq = "", upage = 1;
+  let uq = "", upage = 1, uf = "todos";
+  const FILTROS = [["todos", "Todos"], ["activos", "En línea ahora"], ["nuevos", "Nuevos (7 días)"], ["inactivos", "Sin uso en 30 días"], ["bloqueados", "Bloqueados"], ["google", "Con Google"], ["correo", "Con correo y contraseña"]];
   async function viewUsuarios() {
     $("#main").innerHTML = `<div class="head"><div><h1>Usuarios</h1><p class="sub" id="u-count">Cargando…</p></div></div>
+      <div class="chipbar" id="u-f" role="group" aria-label="Filtros">${FILTROS.map(([k, t]) => `<button class="chipf" data-f="${k}" aria-pressed="${k === uf}">${t}</button>`).join("")}</div>
       <div class="toolbar"><input class="field" id="u-q" type="search" placeholder="Buscar por nombre o correo" value="${esc(uq)}" aria-label="Buscar usuarios"></div>
       <div class="table-wrap"><table><thead><tr><th>Nombre</th><th>Correo</th><th>Acceso</th><th>Registro</th><th>Último uso</th><th>Estado</th></tr></thead><tbody id="u-rows"></tbody></table></div>
       <div class="pager"><span id="u-page"></span><span><button class="btn sec" id="u-prev">Anterior</button> <button class="btn sec" id="u-next">Siguiente</button></span></div>`;
     let t;
     $("#u-q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { uq = e.target.value.trim(); upage = 1; loadUsers(); }, 250); });
+    $("#u-f").addEventListener("click", e => { const b = e.target.closest("[data-f]"); if (!b) return; uf = b.dataset.f; upage = 1; $("#u-f").querySelectorAll("[data-f]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); loadUsers(); });
     $("#u-prev").addEventListener("click", () => { if (upage > 1) { upage--; loadUsers(); } });
     $("#u-next").addEventListener("click", () => { upage++; loadUsers(); });
     loadUsers();
   }
   async function loadUsers() {
     try {
-      const r = await api(`/api/admin/usuarios?q=${encodeURIComponent(uq)}&pagina=${upage}`);
+      const r = await api(`/api/admin/usuarios?q=${encodeURIComponent(uq)}&pagina=${upage}&filtro=${uf}`);
       const pages = Math.max(1, Math.ceil(r.total / r.porPagina));
       if (upage > pages) { upage = pages; return loadUsers(); }
       $("#u-count").textContent = `${num(r.total)} ${r.total === 1 ? "cuenta" : "cuentas"}${uq ? ` que coinciden con “${uq}”` : ""}`;
@@ -221,7 +228,7 @@
         <td><b>${esc(u.nombre || "Sin nombre")}</b></td><td>${esc(u.email)}</td>
         <td>${[u.con_password && "Correo", u.google && "Google", u.apple && "Apple"].filter(Boolean).map(x => `<span class="pill blue">${x}</span>`).join(" ")}</td>
         <td class="num">${fecha(u.creado_en)}</td><td class="num">${hace(u.ultimo_acceso)}</td>
-        <td>${u.bloqueado ? `<span class="pill red">Bloqueado</span>` : `<span class="pill green">Activo</span>`}</td></tr>`).join("")
+        <td>${u.bloqueado ? `<span class="pill red">Bloqueado</span>` : u.en_linea ? `<span class="pill green">En línea</span>` : `<span class="pill">Fuera de línea</span>`}</td></tr>`).join("")
         : `<tr><td colspan="6" class="empty">No hay usuarios${uq ? " con esa búsqueda" : " todavía"}.</td></tr>`;
       $("#u-rows").querySelectorAll("tr[data-id]").forEach(tr => {
         const open = () => go("usuario", Number(tr.dataset.id));
@@ -261,22 +268,32 @@
       </div>`;
     $("#bk").onclick = () => go("usuarios");
     const box = $("#a-confirm");
+    const motivoBox = (titulo, texto, boton, cls, onYes) => {
+      box.innerHTML = `<div class="confirm"><p><b>${titulo}</b></p><p>${texto}</p>
+        <label class="note" for="d-motivo">Motivo (se incluye en el correo)</label><textarea class="field" id="d-motivo" maxlength="300" style="width:100%;min-height:70px" placeholder="Ej. Uso indebido de la app"></textarea>
+        <label class="chk"><input type="checkbox" id="d-notif" checked> Avisar por correo a ${esc(u.email)}</label>
+        ${boton === "Eliminar definitivamente" ? `<label class="note" for="d-word">Escribe el correo del usuario para confirmar</label><input class="field" id="d-word" autocomplete="off" style="width:100%" aria-label="Correo del usuario">` : ""}
+        <div class="err" id="d-err"></div><div class="acts"><button class="btn sec" id="d-no">Cancelar</button><button class="btn ${cls}" id="d-yes">${boton}</button></div></div>`;
+      $("#d-no").onclick = () => { box.innerHTML = ""; };
+      $("#d-yes").onclick = async () => { try { await onYes({ motivo: $("#d-motivo").value, notificar: $("#d-notif").checked }); } catch (e) { $("#d-err").textContent = e.message; } };
+    };
     $("#a-block").onclick = async () => {
-      try { await api(`/api/admin/usuarios/${id}/bloqueo`, { method: "POST", body: { bloqueado: !u.bloqueado } }); toast(u.bloqueado ? "Usuario desbloqueado." : "Usuario bloqueado y sesiones cerradas."); viewUsuario(id); }
-      catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+      if (u.bloqueado) {
+        try { await api(`/api/admin/usuarios/${id}/bloqueo`, { method: "POST", body: { bloqueado: false } }); toast("Usuario desbloqueado."); viewUsuario(id); }
+        catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+        return;
+      }
+      motivoBox("Bloquear esta cuenta", "No podrá iniciar sesión y se cierran sus sesiones. Sus datos se conservan.", "Bloquear", "danger", async body => {
+        const r = await api(`/api/admin/usuarios/${id}/bloqueo`, { method: "POST", body: { bloqueado: true, ...body } });
+        toast(r.correoEnviado ? "Bloqueado. Se le envió un correo." : "Usuario bloqueado y sesiones cerradas."); viewUsuario(id);
+      });
     };
     $("#a-sess").onclick = async () => { await api(`/api/admin/usuarios/${id}/cerrar-sesiones`, { method: "POST" }); toast("Sesiones cerradas."); viewUsuario(id); };
     $("#a-mail").onclick = () => go("correo", { id, email: u.email, nombre: u.nombre });
-    $("#a-del").onclick = () => {
-      box.innerHTML = `<div class="confirm"><p><b>Eliminar la cuenta de ${esc(u.email)}</b></p><p>Se borran la cuenta, sus datos y su actividad. No se puede deshacer. Escribe el correo del usuario para confirmar.</p>
-        <input class="field" id="d-word" autocomplete="off" style="width:100%" aria-label="Correo del usuario"><div class="err" id="d-err"></div>
-        <div class="acts"><button class="btn sec" id="d-no">Cancelar</button><button class="btn danger" id="d-yes">Eliminar definitivamente</button></div></div>`;
-      $("#d-no").onclick = () => { box.innerHTML = ""; };
-      $("#d-yes").onclick = async () => {
-        try { await api(`/api/admin/usuarios/${id}`, { method: "DELETE", body: { confirmacion: $("#d-word").value.trim().toLowerCase() } }); toast("Cuenta eliminada."); go("usuarios"); }
-        catch (e) { $("#d-err").textContent = e.message; }
-      };
-    };
+    $("#a-del").onclick = () => motivoBox(`Eliminar la cuenta de ${esc(u.email)}`, "Se borran la cuenta, sus datos y su actividad. No se puede deshacer.", "Eliminar definitivamente", "danger", async body => {
+      const r = await api(`/api/admin/usuarios/${id}`, { method: "DELETE", body: { confirmacion: $("#d-word").value.trim().toLowerCase(), ...body } });
+      toast(r.correoEnviado ? "Cuenta eliminada. Se le envió un correo." : "Cuenta eliminada."); go("usuarios");
+    });
   }
 
   /* ---------- avisos ---------- */
@@ -301,26 +318,145 @@
   }
 
   /* ---------- correo ---------- */
-  function viewCorreo(dest) {
-    $("#main").innerHTML = `<div class="head"><div><h1>Correo</h1><p class="sub">${dest ? `Para <b>${esc(dest.nombre || dest.email)}</b> (${esc(dest.email)})` : "Para todos los usuarios activos. Cada persona recibe su propio correo."}</p></div></div>
-      <div class="card"><form class="form" id="m-form">
+  const MAIL_HELP = `El correo no está configurado en el servidor. Crea un correo solo para la app y pon SMTP_URL en el archivo .env (mira el README). Estado actual en la sección Servidor.`;
+  async function viewCorreo(dest) {
+    const sel = new Map(); let modo = dest ? "elegir" : "todos", plantillas = [];
+    if (dest && dest.id) sel.set(dest.id, { id: dest.id, nombre: dest.nombre || "", email: dest.email });
+    try { plantillas = (await api("/api/admin/plantillas")).plantillas.filter(p => !p.clave); } catch (e) { /* sin plantillas */ }
+    $("#main").innerHTML = `<div class="head"><div><h1>Correo</h1><p class="sub">Cada persona recibe su propio correo; nadie ve las direcciones de los demás.</p></div></div>
+      <div class="grid two"><div class="card"><form class="form" id="m-form">
+        <div class="seg" role="radiogroup" aria-label="Destinatarios">
+          <label><input type="radio" name="m-modo" value="todos" ${modo === "todos" ? "checked" : ""}> Todos los usuarios activos</label>
+          <label><input type="radio" name="m-modo" value="elegir" ${modo === "elegir" ? "checked" : ""}> Elegir usuarios</label></div>
+        <div id="m-pick" ${modo === "todos" ? "hidden" : ""}>
+          <label for="m-q">Buscar usuarios</label><input class="field" id="m-q" type="search" placeholder="Nombre o correo" autocomplete="off">
+          <div class="pick-list" id="m-res"><div class="empty">Escribe para buscar o toca “Ver todos”.</div></div>
+          <div class="acts"><button class="btn sec" type="button" id="m-all">Ver todos</button><button class="btn sec" type="button" id="m-mark">Marcar los de la lista</button><button class="btn sec" type="button" id="m-clear">Quitar todos</button></div>
+          <div class="chosen" id="m-chosen"></div></div>
+        <label for="m-tpl">Plantilla</label>
+        <select class="field" id="m-tpl"><option value="">— Escribir desde cero —</option>${plantillas.map(p => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("")}</select>
         <label for="m-s">Asunto</label><input class="field" id="m-s" maxlength="120">
         <label for="m-b">Mensaje</label><textarea class="field" id="m-b" maxlength="5000"></textarea>
-        <p class="note">Se envía con un saludo con el nombre de la persona y la firma “— SpiderFinance”.</p>
+        <p class="note">Puedes usar <code>{{nombre}}</code> para poner el nombre de cada persona. Si no lo usas, se agrega “Hola nombre,” al inicio. Se firma “— SpiderFinance”.</p>
         <div class="err" id="m-err"></div>
-        <div id="m-confirm"><button class="btn" type="submit">${dest ? "Enviar" : "Enviar a todos"}</button></div></form></div>`;
+        <div id="m-confirm"><button class="btn" type="submit" id="m-send">Enviar</button></div></form></div>
+      <div class="card"><h2>Destinatarios</h2><div id="m-sum" class="note"></div></div></div>`;
+    const paintChosen = () => {
+      $("#m-chosen").innerHTML = sel.size ? [...sel.values()].map(u => `<span class="chosen-chip">${esc(u.nombre || u.email)}<button type="button" data-rm="${u.id}" aria-label="Quitar ${esc(u.email)}">×</button></span>`).join("") : `<span class="note">Nadie seleccionado todavía.</span>`;
+      $("#m-chosen").querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { sel.delete(Number(b.dataset.rm)); paintChosen(); paintRes(); });
+      const n = modo === "todos" ? "todos los usuarios activos" : `${sel.size} ${sel.size === 1 ? "persona" : "personas"}`;
+      $("#m-sum").innerHTML = `Se enviará a <b>${n}</b>.`; $("#m-send").textContent = modo === "todos" ? "Enviar a todos" : sel.size > 1 ? `Enviar a ${sel.size}` : "Enviar";
+    };
+    let found = [];
+    const paintRes = () => {
+      $("#m-res").innerHTML = found.length ? found.map(u => `<label class="pick"><input type="checkbox" data-id="${u.id}" ${sel.has(Number(u.id)) ? "checked" : ""} ${u.bloqueado ? "disabled" : ""}> <b>${esc(u.nombre || "Sin nombre")}</b> <span class="note">${esc(u.email)}${u.bloqueado ? " · bloqueado" : ""}</span></label>`).join("") : `<div class="empty">Sin resultados.</div>`;
+      $("#m-res").querySelectorAll("[data-id]").forEach(c => c.onchange = () => { const u = found.find(x => Number(x.id) === Number(c.dataset.id)); if (c.checked) sel.set(Number(u.id), { id: Number(u.id), nombre: u.nombre, email: u.email }); else sel.delete(Number(u.id)); paintChosen(); });
+    };
+    const search = async () => { try { found = (await api(`/api/admin/usuarios?q=${encodeURIComponent($("#m-q").value.trim())}&pagina=1`)).usuarios; paintRes(); } catch (e) { $("#m-res").innerHTML = `<div class="err">${esc(e.message)}</div>`; } };
+    let t; $("#m-q").addEventListener("input", () => { clearTimeout(t); t = setTimeout(search, 250); });
+    $("#m-all").onclick = () => { $("#m-q").value = ""; search(); };
+    $("#m-mark").onclick = () => { found.filter(u => !u.bloqueado).forEach(u => sel.set(Number(u.id), { id: Number(u.id), nombre: u.nombre, email: u.email })); paintRes(); paintChosen(); };
+    $("#m-clear").onclick = () => { sel.clear(); paintRes(); paintChosen(); };
+    document.querySelectorAll('[name="m-modo"]').forEach(r => r.onchange = () => { modo = r.value; $("#m-pick").hidden = modo === "todos"; paintChosen(); });
+    $("#m-tpl").onchange = e => { const p = plantillas.find(x => String(x.id) === e.target.value); if (p) { $("#m-s").value = p.asunto; $("#m-b").value = p.mensaje; } };
+    paintChosen(); paintRes();
     $("#m-form").addEventListener("submit", async e => {
       e.preventDefault();
-      const body = { para: dest ? [dest.id] : "todos", asunto: $("#m-s").value, mensaje: $("#m-b").value };
-      if (!dest && !e.submitter?.dataset.ok) {
-        $("#m-confirm").innerHTML = `<div class="confirm"><p>¿Enviar este correo a <b>todos</b> los usuarios activos?</p><div class="acts"><button class="btn sec" type="button" id="m-no">Cancelar</button><button class="btn" type="submit" data-ok="1">Sí, enviar a todos</button></div></div>`;
-        $("#m-no").onclick = () => viewCorreo();
+      $("#m-err").textContent = "";
+      if (modo === "elegir" && !sel.size) { $("#m-err").textContent = "Elige al menos una persona."; return; }
+      const body = { para: modo === "todos" ? "todos" : [...sel.keys()], asunto: $("#m-s").value, mensaje: $("#m-b").value };
+      const masivo = modo === "todos" || sel.size > 1;
+      if (masivo && !e.submitter?.dataset.ok) {
+        $("#m-confirm").innerHTML = `<div class="confirm"><p>¿Enviar este correo a <b>${modo === "todos" ? "todos los usuarios activos" : sel.size + " personas"}</b>?</p><div class="acts"><button class="btn sec" type="button" id="m-no">Cancelar</button><button class="btn" type="submit" data-ok="1">Sí, enviar</button></div></div>`;
+        $("#m-no").onclick = () => { $("#m-confirm").innerHTML = `<button class="btn" type="submit" id="m-send">Enviar</button>`; paintChosen(); };
         return;
       }
       const btns = e.target.querySelectorAll("button"); btns.forEach(b => b.disabled = true);
-      try { const r = await api("/api/admin/correo", { method: "POST", body }); toast(`Enviados: ${r.enviados}${r.fallidos ? ` · fallidos: ${r.fallidos}` : ""}`); viewCorreo(dest); }
-      catch (err) { $("#m-err").textContent = err.message; btns.forEach(b => b.disabled = false); }
+      try { const r = await api("/api/admin/correo", { method: "POST", body }); toast(`Enviados: ${r.enviados}${r.fallidos ? ` · fallidos: ${r.fallidos}` : ""}`); viewCorreo(dest && !masivo ? dest : undefined); }
+      catch (err) { $("#m-err").innerHTML = esc(/no está configurado/.test(err.message) ? MAIL_HELP : err.message); btns.forEach(b => b.disabled = false); if ($("#m-confirm")) $("#m-confirm").innerHTML = `<button class="btn" type="submit" id="m-send">Enviar</button>`; paintChosen(); }
     });
+  }
+
+  /* ---------- plantillas ---------- */
+  const USO = { bloqueo: "Se envía sola cuando bloqueas una cuenta (puedes usar {{motivo}}).", eliminacion: "Se envía sola cuando eliminas una cuenta (puedes usar {{motivo}}).", eliminacion_propia: "Se envía sola cuando una persona elimina su propia cuenta." };
+  async function viewPlantillas(selId) {
+    $("#main").innerHTML = `<div class="empty">Cargando…</div>`;
+    const { plantillas } = await api("/api/admin/plantillas");
+    const cur = plantillas.find(p => p.id === selId) || null;
+    $("#main").innerHTML = `<div class="head"><div><h1>Plantillas</h1><p class="sub">Textos listos para el correo. Usa <code>{{nombre}}</code> para el nombre de cada persona.</p></div><button class="btn" id="t-new">Nueva plantilla</button></div>
+      <div class="grid two"><div class="card"><h2>Tus plantillas</h2><div class="tpl-list">${plantillas.map(p => `<button class="tpl ${cur && cur.id === p.id ? "on" : ""}" data-id="${p.id}"><b>${esc(p.nombre)}</b> ${p.clave ? `<span class="pill blue">Sistema</span>` : ""}<small>${esc(p.asunto)}</small></button>`).join("")}</div></div>
+      <div class="card"><h2>${cur ? "Editar" : "Nueva"} plantilla</h2>${cur && cur.clave ? `<p class="note">${esc(USO[cur.clave] || "")}</p>` : ""}
+        <form class="form" id="t-form"><label for="t-n">Nombre</label><input class="field" id="t-n" maxlength="60" value="${esc(cur ? cur.nombre : "")}">
+        <label for="t-s">Asunto</label><input class="field" id="t-s" maxlength="120" value="${esc(cur ? cur.asunto : "")}">
+        <label for="t-b">Mensaje</label><textarea class="field" id="t-b" maxlength="5000" style="min-height:200px">${esc(cur ? cur.mensaje : "")}</textarea>
+        <div class="err" id="t-err"></div><div class="acts"><button class="btn" type="submit">Guardar</button>${cur && !cur.clave ? `<button class="btn danger" type="button" id="t-del">Borrar</button>` : ""}</div></form></div></div>`;
+    $("#t-new").onclick = () => viewPlantillas(null);
+    $("#main").querySelectorAll(".tpl").forEach(b => b.onclick = () => viewPlantillas(Number(b.dataset.id)));
+    $("#t-form").addEventListener("submit", async e => {
+      e.preventDefault();
+      const body = { nombre: $("#t-n").value, asunto: $("#t-s").value, mensaje: $("#t-b").value };
+      try {
+        const r = cur ? await api(`/api/admin/plantillas/${cur.id}`, { method: "PUT", body }) : await api("/api/admin/plantillas", { method: "POST", body });
+        toast("Plantilla guardada."); viewPlantillas(Number(r.plantilla.id));
+      } catch (err) { $("#t-err").textContent = err.message; }
+    });
+    if (cur && !cur.clave) $("#t-del").onclick = async () => { await api(`/api/admin/plantillas/${cur.id}`, { method: "DELETE" }); toast("Plantilla borrada."); viewPlantillas(null); };
+  }
+
+  /* ---------- buzón ---------- */
+  let bf = "nueva";
+  const TIPO = { sugerencia: "Sugerencia", problema: "Problema", otro: "Otro" };
+  async function viewBuzon() {
+    $("#main").innerHTML = `<div class="head"><div><h1>Buzón</h1><p class="sub">Sugerencias y problemas que envían los usuarios desde la app.</p></div></div>
+      <div class="chipbar" id="b-f">${[["nueva", "Nuevos"], ["leida", "Leídos"], ["resuelta", "Resueltos"], ["", "Todos"]].map(([k, t]) => `<button class="chipf" data-f="${k}" aria-pressed="${k === bf}">${t}</button>`).join("")}</div>
+      <div id="b-list"><div class="empty">Cargando…</div></div>`;
+    $("#b-f").addEventListener("click", e => { const b = e.target.closest("[data-f]"); if (b) { bf = b.dataset.f; viewBuzon(); } });
+    const { mensajes } = await api(`/api/admin/buzon?estado=${bf}`);
+    $("#b-list").innerHTML = mensajes.length ? mensajes.map(m => `<div class="card msg" data-id="${m.id}">
+      <div class="row"><b>${esc(m.nombre || "Sin nombre")}</b> <span class="note">${esc(m.email)}</span> <span class="pill ${m.tipo === "problema" ? "red" : "blue"}">${TIPO[m.tipo] || m.tipo}</span> ${m.estado === "nueva" ? `<span class="pill green">Nuevo</span>` : m.estado === "resuelta" ? `<span class="pill">Resuelto</span>` : ""}<span class="note" style="margin-left:auto">${fecha(m.creado_en)}</span></div>
+      <p class="msg-text">${esc(m.mensaje)}</p>
+      <div class="acts" style="margin:0">${m.estado !== "leida" ? `<button class="btn sec" data-st="leida">Marcar leído</button>` : ""}${m.estado !== "resuelta" ? `<button class="btn sec" data-st="resuelta">Resuelto</button>` : `<button class="btn sec" data-st="nueva">Reabrir</button>`}
+        <button class="btn sec" data-reply>Responder por correo</button><button class="btn sec" data-user>Ver usuario</button><button class="btn danger" data-del>Borrar</button></div></div>`).join("")
+      : `<div class="empty">No hay mensajes ${bf === "nueva" ? "nuevos" : "en esta lista"}.</div>`;
+    $("#b-list").querySelectorAll(".msg").forEach(card => {
+      const id = Number(card.dataset.id), m = mensajes.find(x => x.id === id);
+      card.querySelectorAll("[data-st]").forEach(b => b.onclick = async () => { await api(`/api/admin/buzon/${id}/estado`, { method: "POST", body: { estado: b.dataset.st } }); loadStats().catch(() => {}); viewBuzon(); });
+      card.querySelector("[data-reply]").onclick = () => go("correo", { id: m.usuario_id, email: m.email, nombre: m.nombre });
+      card.querySelector("[data-user]").onclick = () => go("usuario", m.usuario_id);
+      card.querySelector("[data-del]").onclick = async () => { await api(`/api/admin/buzon/${id}`, { method: "DELETE" }); toast("Mensaje borrado."); loadStats().catch(() => {}); viewBuzon(); };
+    });
+  }
+
+  /* ---------- estado del servidor ---------- */
+  const dur = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
+  let srvTimer = null;
+  async function viewServidor() {
+    clearInterval(srvTimer);
+    const draw = async () => {
+      if (view !== "servidor") return clearInterval(srvTimer);
+      let r; try { r = await api("/api/admin/servidor"); } catch (e) { $("#main").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+      const usadoDisco = r.disco ? Math.round((1 - r.disco.libreGB / r.disco.totalGB) * 100) : null;
+      const usadoMem = Math.round((1 - r.memoria.libreGB / r.memoria.totalGB) * 100);
+      const meter = (p, warn = 85) => `<div class="meter"><i style="width:${p}%;background:${p >= warn ? "var(--red)" : p >= 65 ? "var(--amber, #FFB84D)" : "var(--green)"}"></i></div>`;
+      const COPIA = { ok: ["green", "Al día"], atrasada: ["red", "Atrasada"], "sin-copias": ["red", "Sin copias"], "sin-carpeta": ["red", "Carpeta no encontrada"], "sin-datos": ["", "Sin datos"] }[r.copia.estado];
+      $("#main").innerHTML = `<div class="head"><div><h1>Servidor</h1><p class="sub">Se actualiza solo cada 30 segundos.</p></div><span class="note">API ${esc(r.version || "")} · Node ${esc(r.node)}</span></div>
+        <div class="grid kpis">
+          <div class="kpi"><small>Servicio encendido</small><b>${dur(r.encendidoHace)}</b></div>
+          <div class="kpi"><small>Laptop encendida</small><b>${dur(r.sistemaEncendidoHace)}</b></div>
+          <div class="kpi"><small>Carga (1 / 5 / 15 min)</small><b>${r.carga.join(" · ")}</b></div>
+          <div class="kpi"><small>Usuarios</small><b>${num(r.baseDatos.usuarios)}</b></div>
+          <div class="kpi"><small>Base de datos</small><b>${r.baseDatos.MB === null ? "—" : r.baseDatos.MB + " MB"}</b></div>
+          <div class="kpi"><small>Eventos guardados</small><b>${num(r.baseDatos.eventos)}</b></div></div>
+        <div class="grid two" style="margin-top:14px">
+          <div class="card"><h2>Memoria</h2><b style="font-size:22px">${usadoMem}%</b> <span class="note">${(r.memoria.totalGB - r.memoria.libreGB).toFixed(1)} de ${r.memoria.totalGB} GB · la API usa ${r.memoria.procesoMB} MB</span>${meter(usadoMem)}</div>
+          <div class="card"><h2>Disco</h2>${r.disco ? `<b style="font-size:22px">${usadoDisco}%</b> <span class="note">${(r.disco.totalGB - r.disco.libreGB).toFixed(1)} de ${r.disco.totalGB} GB usados · ${r.disco.libreGB} GB libres</span>${meter(usadoDisco, 80)}` : `<div class="empty">No disponible.</div>`}</div>
+          <div class="card"><h2>Copia de seguridad</h2><span class="pill ${COPIA[0]}">${COPIA[1]}</span>
+            <p class="note">${r.copia.ultima ? `Última: ${fecha(r.copia.ultima)} (${hace(r.copia.ultima)}) · ${r.copia.cantidad} guardadas` : "No encontré ningún archivo .dump. Revisa el README: sección copias de seguridad."}</p></div>
+          <div class="card"><h2>Servicios</h2><dl class="dl"><dt>Correo (SMTP)</dt><dd>${r.correoConfigurado ? `<span class="pill green">Configurado</span>` : `<span class="pill red">Sin configurar</span>`}</dd>
+            <dt>Google</dt><dd>${r.googleConfigurado ? `<span class="pill green">Configurado</span>` : `<span class="pill">Sin configurar</span>`}</dd></dl></div></div>`;
+    };
+    $("#main").innerHTML = `<div class="empty">Cargando…</div>`;
+    await draw(); srvTimer = setInterval(draw, 30e3);
   }
 
   /* ---------- arranque ---------- */

@@ -87,7 +87,8 @@ export function createRepo(pool) {
       const where = "WHERE (lower(email) LIKE $1 OR lower(nombre) LIKE $1)" + (FILTROS[filtro] || "");
       const rows = (await pool.query(
         `SELECT id, nombre, email, creado_en, ultimo_acceso, bloqueado, password_hash IS NOT NULL AS con_password,
-                google_sub IS NOT NULL AS google, apple_sub IS NOT NULL AS apple
+                google_sub IS NOT NULL AS google, apple_sub IS NOT NULL AS apple,
+                coalesce(ultimo_visto > now() - interval '3 minutes', false) AS en_linea
          FROM usuarios ${where} ORDER BY creado_en DESC LIMIT $2 OFFSET $3`, [like, limit, offset])).rows;
       const total = Number((await one(`SELECT count(*) AS n FROM usuarios ${where}`, [like])).n);
       return { rows, total };
