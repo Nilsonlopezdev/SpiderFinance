@@ -18,7 +18,7 @@ const app = createApp({
     authRateLimit: 1000,
   },
   // En pruebas los "correos" se muestran en la terminal en vez de enviarse.
-  sendMail: async m => console.log(`[correo de prueba] para ${m.to}: ${m.subject}`),
+  sendMail: async m => console.log(`[correo de prueba] para ${m.to}: ${m.subject}\n${m.text}`),
 });
 const port = Number(process.env.PORT || 3000);
 app.listen(port, "127.0.0.1", () => {

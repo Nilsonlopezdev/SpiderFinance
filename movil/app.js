@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "2.8.0";
+const VERSION = "2.9.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -465,7 +465,30 @@ function viewJuego() {
 const needsLogin = () => ACC.enabled && !ACC.user;
 const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
+function viewOlvide() {
+  const step2 = st.resetStep === 2, busy = st.busy;
+  return `<section class="page auth">
+  <div class="auth-hero"><img src="assets/logo.png" alt="" width="84" height="84"><h1>Recupera tu cuenta</h1>
+    <p>${step2 ? "Te enviamos un código de 6 dígitos. Escríbelo y elige tu nueva contraseña." : "Escribe tu correo y te enviamos un código para cambiar la contraseña."}</p></div>
+  <form class="card flat" id="reset-form" novalidate>
+    <label class="lbl" for="r-email">Correo</label>
+    <input class="field" id="r-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" value="${esc(st.resetEmail || "")}" ${step2 ? "readonly" : ""} required>
+    ${step2 ? `<label class="lbl" for="r-code">Código</label>
+    <input class="field" id="r-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
+    <label class="lbl" for="r-pass">Nueva contraseña</label>
+    <div class="pass"><input class="field" id="r-pass" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+      <button type="button" class="eye" data-act="toggle-pass" aria-label="Mostrar contraseña">${ico("eye")}</button></div>
+    <div class="small muted">Mínimo 8 caracteres. El código vale 15 minutos. Si no llega, mira en spam.</div>` : ""}
+    <div class="err" id="a-err" role="alert">${esc(st.authNotice || "")}</div>
+    <button class="btn block" type="submit" ${busy ? "disabled" : ""}>${busy ? "Un momento…" : step2 ? "Cambiar contraseña" : "Enviar código"}</button>
+    ${step2 ? `<button type="button" class="btn block sec2" data-act="reset-resend" ${busy ? "disabled" : ""}>Enviar otro código</button>` : ""}
+  </form>
+  <p class="legal"><button type="button" class="linkbtn" data-act="auth-mode" data-mode="login">← Volver a iniciar sesión</button></p>
+  </section>`;
+}
+
 function viewAuth() {
+  if (st.authMode === "olvide") return viewOlvide();
   const reg = st.authMode === "registro", busy = st.busy;
   return `<section class="page auth">
   <div class="auth-hero"><img src="assets/logo.png" alt="" width="84" height="84"><h1>SpiderFinance</h1>
@@ -481,7 +504,7 @@ function viewAuth() {
     <label class="lbl" for="a-pass">Contraseña</label>
     <div class="pass"><input class="field" id="a-pass" type="password" autocomplete="${reg ? "new-password" : "current-password"}" minlength="8" maxlength="72" required>
       <button type="button" class="eye" data-act="toggle-pass" aria-label="Mostrar contraseña">${ico("eye")}</button></div>
-    ${reg ? `<div class="small muted">Mínimo 8 caracteres.</div>` : ""}
+    ${reg ? `<div class="small muted">Mínimo 8 caracteres.</div>` : `<button type="button" class="linkbtn" data-act="auth-mode" data-mode="olvide">¿Olvidaste tu contraseña?</button>`}
     <div class="err" id="a-err" role="alert">${esc(st.authNotice || "")}</div>
     <button class="btn block" type="submit" ${busy ? "disabled" : ""}>${busy ? "Un momento…" : reg ? "Regístrate" : "Iniciar sesión"}</button>
   </form>
@@ -506,7 +529,9 @@ function mountGoogleButton() {
 }
 
 async function authRun(fn) {
-  st.busy = true; st.authNotice = ""; render();
+  const keep = {}; ["a-name", "a-email", "r-code", "r-pass", "a-pass"].forEach(i => { const el = $("#" + i); if (el) keep[i] = el.value; });
+  const restore = () => { for (const i in keep) { const el = $("#" + i); if (el && !el.readOnly) el.value = keep[i]; } };
+  st.busy = true; st.authNotice = ""; render(); restore();
   try {
     await fn();
     st.busy = false;
@@ -515,7 +540,7 @@ async function authRun(fn) {
     trackEvent("abrir");
     pull().then(loadAvisos);
   } catch (e) {
-    st.busy = false; render();
+    st.busy = false; render(); restore();
     const err = $("#a-err"); if (err) err.textContent = e.message;
   }
 }
@@ -650,7 +675,23 @@ function applyTypeState() {
 const confirmWord = w => ($("#confirm-word") && $("#confirm-word").value.trim().toUpperCase()) === w;
 const dErr = t => { const e = $("#d-err"); if (e) e.textContent = t; };
 
+async function sendResetCode(email) {
+  st.busy = true; st.authNotice = ""; render();
+  try { await ACC.forgot(email); st.resetEmail = email; st.resetStep = 2; st.busy = false; render(); toast("Código enviado. Revisa tu correo."); }
+  catch (e) { st.busy = false; render(); const err = $("#a-err"); if (err) err.textContent = e.message; }
+}
 document.addEventListener("submit", e => {
+  if (e.target.id === "reset-form") {
+    e.preventDefault();
+    const email = $("#r-email").value.trim(), err = $("#a-err");
+    if (st.resetStep !== 2) { if (!email) { err.textContent = "Escribe tu correo."; return; } sendResetCode(email); return; }
+    const code = $("#r-code").value.trim(), pass = $("#r-pass").value;
+    if (!/^\d{6}$/.test(code)) { err.textContent = "El código tiene 6 números."; return; }
+    if (pass.length < 8) { err.textContent = "La contraseña debe tener al menos 8 caracteres."; return; }
+    if (new TextEncoder().encode(pass).length > 72) { err.textContent = "La contraseña es demasiado larga (máximo 72 caracteres)."; return; }
+    authRun(() => ACC.resetPassword(st.resetEmail || email, code, pass));
+    return;
+  }
   if (e.target.id !== "auth-form") return;
   e.preventDefault();
   const email = $("#a-email").value.trim(), pass = $("#a-pass").value, err = $("#a-err");
@@ -672,8 +713,9 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, kind = b.dataset.kind, id = Number(b.dataset.id);
   switch (a) {
     case "go": setHash(b.dataset.to); break;
-    case "auth-mode": st.authMode = b.dataset.mode; st.authNotice = ""; render(); break;
-    case "toggle-pass": { const p = $("#a-pass"); p.type = p.type === "password" ? "text" : "password"; b.setAttribute("aria-label", p.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"); break; }
+    case "auth-mode": st.authMode = b.dataset.mode; st.authNotice = ""; st.resetStep = 1; if (b.dataset.mode !== "olvide") st.resetEmail = ""; render(); break;
+    case "reset-resend": sendResetCode(st.resetEmail); break;
+    case "toggle-pass": { const p = $("#a-pass") || $("#r-pass"); p.type = p.type === "password" ? "text" : "password"; b.setAttribute("aria-label", p.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"); break; }
     case "google-native": { const err = $("#a-err"); if (err) err.textContent = "Google en la app instalada aún no está configurado (ver README, sección Tiendas)."; break; }
     case "month-prev": st.enter = true; st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
     case "month-next": st.enter = true; st.month = nextM(st.month); st.form = null; st.confirm = null; render(); break;

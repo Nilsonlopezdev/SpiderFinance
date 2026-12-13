@@ -75,3 +75,12 @@ CREATE TABLE IF NOT EXISTS sugerencias (
   creado_en   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS sugerencias_estado_idx ON sugerencias(estado, creado_en);
+
+-- Códigos para recuperar la contraseña: uno por usuario, guardamos solo el hash, dura 15 minutos y se anulan tras 5 intentos.
+CREATE TABLE IF NOT EXISTS recuperaciones (
+  usuario_id   BIGINT PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+  codigo_hash  TEXT NOT NULL,
+  expira_en    TIMESTAMPTZ NOT NULL,
+  intentos     INT NOT NULL DEFAULT 0,
+  creado_en    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

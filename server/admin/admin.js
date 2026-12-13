@@ -141,6 +141,8 @@
     abrir: () => "abrió la app", guardar: e => e.detalle || "guardó cambios",
     pantalla: e => `entró a ${NOMBRES[e.detalle] || e.detalle}`,
     sugerencia: e => `envió ${e.detalle === "problema" ? "un problema" : "una sugerencia"} al buzón`,
+    clave_olvidada: e => "pidió un código para recuperar su contraseña",
+    clave_restablecida: e => "cambió su contraseña con un código",
     cuenta_eliminada: e => e.detalle || "Una cuenta fue eliminada por su dueño",
     admin: e => { const [accion, ...resto] = String(e.detalle || "").split(" "); return `${ADMIN_TXT[accion] || "acción de administrador (" + accion + ")"}${accion === "elimino_usuario" ? " " + resto.join(" ") : ""}`; },
   };

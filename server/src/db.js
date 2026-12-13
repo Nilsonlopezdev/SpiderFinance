@@ -32,6 +32,16 @@ export function createRepo(pool) {
       one(`UPDATE usuarios SET ${provider === "apple" ? "apple_sub" : "google_sub"} = $2 WHERE id = $1 RETURNING *`, [id, sub]),
 
     touchUser: id => pool.query("UPDATE usuarios SET ultimo_acceso = now(), ultimo_visto = now() WHERE id = $1", [id]),
+    setPassword: (id, hash) => pool.query("UPDATE usuarios SET password_hash = $2 WHERE id = $1", [id, hash]),
+
+    /* ---------- recuperar contraseña ---------- */
+    saveReset: (usuarioId, codigoHash, expiraEn) => pool.query(
+      `INSERT INTO recuperaciones (usuario_id, codigo_hash, expira_en, intentos, creado_en) VALUES ($1, $2, $3, 0, now())
+       ON CONFLICT (usuario_id) DO UPDATE SET codigo_hash = $2, expira_en = $3, intentos = 0, creado_en = now()`, [usuarioId, codigoHash, expiraEn]),
+    getReset: usuarioId => one("SELECT * FROM recuperaciones WHERE usuario_id = $1", [usuarioId]),
+    bumpReset: usuarioId => pool.query("UPDATE recuperaciones SET intentos = intentos + 1 WHERE usuario_id = $1", [usuarioId]),
+    deleteReset: usuarioId => pool.query("DELETE FROM recuperaciones WHERE usuario_id = $1", [usuarioId]),
+
     deleteUser: id => pool.query("DELETE FROM usuarios WHERE id = $1", [id]),
 
     /* ---------- sesiones ---------- */
