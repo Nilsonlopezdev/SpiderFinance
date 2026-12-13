@@ -181,20 +181,33 @@
     try { await loadStats(); paintResumen(); } catch (e) { $("#main").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   }
 
-  /* ---------- en vivo (Server-Sent Events) ---------- */
-  function closeLive() { if (es) { es.close(); es = null; } clearInterval(statsTimer); }
+  /* ---------- en vivo (Server-Sent Events + consulta de respaldo) ---------- */
+  let lastId = 0, pollTimer = null;
+  function addLive(e) {
+    if (e.id && e.id <= lastId) return; // ya lo mostramos (llegó por las dos vías)
+    if (e.id) lastId = e.id;
+    live.unshift(e); live = live.slice(0, 60);
+    const feed = $("#feed");
+    if (feed) { $("#feed-empty") && $("#feed-empty").remove(); feed.insertAdjacentHTML("afterbegin", feedItem(e, true)); while (feed.children.length > 60) feed.lastChild.remove(); }
+    clearTimeout(openLive.t); openLive.t = setTimeout(() => { if (view === "resumen") loadStats().then(paintResumen).catch(() => {}); }, 2000);
+  }
+  async function pollLive() {
+    if (document.hidden) return;
+    try {
+      const r = await api("/api/admin/actividad?despues=" + lastId);
+      r.eventos.forEach(e => addLive(e));
+      if (view === "resumen" && !r.eventos.length) { const t = await api("/api/admin/estadisticas"); stats = t; paintBadge(t.buzonNuevas); const k = $(".kpi.live b"); if (k) k.textContent = num(t.totales.activosAhora); }
+      else if (view === "usuarios" && typeof loadUsers === "function") loadUsers();
+    } catch (e) {}
+  }
+  function closeLive() { if (es) { es.close(); es = null; } clearInterval(statsTimer); clearInterval(pollTimer); }
   async function openLive() {
     closeLive();
     let ticket;
     try { ticket = (await api("/api/admin/ticket-en-vivo", { method: "POST" })).ticket; } catch (e) { return; }
     es = new EventSource("/api/admin/en-vivo?ticket=" + encodeURIComponent(ticket));
-    es.onmessage = m => {
-      const e = JSON.parse(m.data);
-      live.unshift(e); live = live.slice(0, 60);
-      const feed = $("#feed");
-      if (feed) { $("#feed-empty") && $("#feed-empty").remove(); feed.insertAdjacentHTML("afterbegin", feedItem(e, true)); while (feed.children.length > 60) feed.lastChild.remove(); }
-      clearTimeout(openLive.t); openLive.t = setTimeout(() => { if (view === "resumen") loadStats().then(paintResumen).catch(() => {}); }, 4000);
-    };
+    es.onmessage = m => addLive(JSON.parse(m.data));
+    pollLive(); pollTimer = setInterval(pollLive, 8000);
     es.onerror = async () => { closeLive(); try { await renew(); } catch (e) { return; } setTimeout(openLive, 3000); };
     // El token del enlace dura 15 min: renovamos la conexión cada 12 min.
     statsTimer = setInterval(async () => { try { await renew(); openLive(); } catch (e) {} }, 12 * 60e3);

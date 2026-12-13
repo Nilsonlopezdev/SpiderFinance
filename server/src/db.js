@@ -69,6 +69,10 @@ export function createRepo(pool) {
         [usuarioId, tipo, String(detalle).slice(0, 200)]),
     eventsSince: since =>
       pool.query("SELECT usuario_id, tipo, detalle, creado_en FROM eventos WHERE creado_en >= $1 ORDER BY creado_en DESC LIMIT 200000", [since]).then(r => r.rows),
+    /** Últimos eventos con nombre y correo, del más viejo al más nuevo. Con `despues` solo los posteriores a ese id. */
+    recentEvents: (despues = 0, limit = 30) =>
+      pool.query(`SELECT * FROM (SELECT e.id, e.usuario_id, e.tipo, e.detalle, e.creado_en, u.nombre, u.email FROM eventos e LEFT JOIN usuarios u ON u.id = e.usuario_id
+        WHERE e.id > $1 ORDER BY e.id DESC LIMIT $2) t ORDER BY id ASC`, [despues, limit]).then(r => r.rows),
     eventsOf: (usuarioId, limit = 60) =>
       pool.query("SELECT tipo, detalle, creado_en FROM eventos WHERE usuario_id = $1 ORDER BY creado_en DESC LIMIT $2", [usuarioId, limit]).then(r => r.rows),
     deleteOldEvents: () => pool.query("DELETE FROM eventos WHERE creado_en < now() - interval '180 days'"),

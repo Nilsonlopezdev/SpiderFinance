@@ -162,3 +162,18 @@ test("cálculos de estadísticas en hora de Colombia", () => {
   assert.equal(s.mapaHoras[2][21], 1); // miércoles, 21 h
   assert.equal(financeSummary(null), null);
 });
+
+test("actividad reciente por consulta (respaldo del tiempo real)", async () => {
+  const { app, reg, A } = await setup();
+  const ana = await reg("ana@test.com");
+  await request(app).post("/api/eventos").set("Authorization", `Bearer ${ana.access}`).send({ eventos: [{ tipo: "abrir" }, { tipo: "pantalla", detalle: "historial" }] });
+  const all = (await request(app).get("/api/admin/actividad").set(...A)).body.eventos;
+  assert.ok(all.length >= 2);
+  assert.ok(all.every((e, i) => i === 0 || e.id > all[i - 1].id), "del más viejo al más nuevo");
+  const last = all[all.length - 1].id;
+  assert.equal((await request(app).get(`/api/admin/actividad?despues=${last}`).set(...A)).body.eventos.length, 0);
+  await request(app).post("/api/eventos").set("Authorization", `Bearer ${ana.access}`).send({ eventos: [{ tipo: "salir" }] });
+  const nuevos = (await request(app).get(`/api/admin/actividad?despues=${last}`).set(...A)).body.eventos;
+  assert.equal(nuevos.length, 1); assert.equal(nuevos[0].tipo, "salir"); assert.equal(nuevos[0].nombre, "ana");
+  assert.equal((await request(app).get("/api/admin/actividad").set("Authorization", `Bearer ${ana.access}`)).status, 403);
+});
