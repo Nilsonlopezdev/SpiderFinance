@@ -1,5 +1,6 @@
 /* Arranque del servidor: lee la configuración de .env, prepara la base y escucha. */
 import "dotenv/config";
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import nodemailer from "nodemailer";
 import { createApp } from "./app.js";
@@ -13,6 +14,9 @@ const config = {
   host: process.env.HOST || "127.0.0.1", // solo local: el público entra por Nginx o Cloudflare Tunnel
   jwtSecret: process.env.JWT_SECRET,
   allowedOrigins: list(process.env.ALLOWED_ORIGINS),
+  backupDir: process.env.BACKUP_DIR || "/var/backups/spiderfinance",
+  version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
+  googleConfigurado: list(process.env.GOOGLE_CLIENT_IDS).length > 0,
   adminEmails: list(process.env.ADMIN_EMAILS).map(e => e.toLowerCase()),
 };
 

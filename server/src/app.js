@@ -6,7 +6,9 @@ import { rateLimit } from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
-import { createTokens } from "./tokens.js";
+import { createTokens, sha256 } from "./tokens.js";
+import { describeChanges } from "./cambios.js";
+import { renderTemplate } from "./plantillas.js";
 import { mountAdmin } from "./admin.js";
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
@@ -60,6 +62,17 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
       const e = await repo.logEvent(user ? user.id : null, tipo, detalle);
       bus.emit("evento", { ...e, id: Number(e.id), usuario_id: e.usuario_id && Number(e.usuario_id), nombre: user?.nombre || "", email: user?.email || "" });
     } catch (err) { logger.error?.(err); }
+  }
+
+  /** Envía un correo de plantilla con clave (bloqueo, eliminación). Nunca rompe la acción principal. */
+  async function notifyUser(user, clave, motivo = "") {
+    if (!sendMail) return false;
+    try {
+      const t = await repo.plantillaByClave(clave); if (!t) return false;
+      const vars = { nombre: user.nombre, motivo };
+      await sendMail({ to: user.email, subject: renderTemplate(t.asunto, vars), text: renderTemplate(t.mensaje, vars) + "\n\n— SpiderFinance" });
+      return true;
+    } catch (err) { logger.error?.(`No se pudo enviar el correo ${clave} a ${user.email}: ${err.message}`); return false; }
   }
 
   app.disable("x-powered-by");
@@ -187,7 +200,13 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   }));
 
   app.post("/api/auth/logout", h(async (req, res) => {
-    await tokens.revoke(req.body?.refresh);
+    const refresh = req.body?.refresh;
+    if (typeof refresh === "string") {
+      const ses = await repo.sessionByHash(sha256(refresh));
+      const u = ses && (await repo.userById(ses.usuario_id));
+      if (u) { await repo.clearSeen(u.id); await track(u, "logout"); }
+    }
+    await tokens.revoke(refresh);
     res.status(204).end();
   }));
 
@@ -200,8 +219,10 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
       const ok = await bcrypt.compare(String(req.body?.password || ""), req.user.password_hash);
       if (!ok) fail(401, "La contraseña no es correcta.");
     }
-    await repo.deleteUser(req.user.id); // borra también sesiones, datos y eventos (ON DELETE CASCADE)
-    await track(null, "cuenta_eliminada");
+    const quien = req.user;
+    await track(null, "cuenta_eliminada", `${quien.nombre || "Sin nombre"} (${quien.email}) eliminó su cuenta`);
+    await repo.deleteUser(quien.id); // borra también sesiones, datos y eventos (ON DELETE CASCADE)
+    await notifyUser(quien, "eliminacion_propia");
     logger.info?.(`Cuenta ${req.user.id} eliminada por su dueño.`);
     res.status(204).end();
   }));
@@ -217,25 +238,43 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     if (!Number.isInteger(version) || version < 0) fail(400, "Versión inválida.");
     if (Buffer.byteLength(JSON.stringify(datos)) > MAX_DATA_BYTES) fail(413, "Tus datos superan el tamaño permitido.");
     if (!validShape(datos)) fail(400, "Datos inválidos.");
+    const antes = await repo.getData(req.user.id);
     const nueva = await repo.saveData(req.user.id, datos, version);
     if (nueva === null) {
       // Otro dispositivo guardó antes: devolvemos lo último para que el teléfono se actualice.
       const row = await repo.getData(req.user.id);
       fail(409, "Tus datos cambiaron en otro dispositivo.", { datos: row?.datos ?? null, version: row?.version ?? 0 });
     }
-    await track(req.user, "guardar");
+    await track(req.user, "guardar", describeChanges(antes?.datos, datos));
     res.json({ version: nueva });
   }));
 
   /* La app envía en lote qué pantallas se usan. Solo se aceptan tipos y pantallas conocidos. */
-  const PANTALLAS = new Set(["inicio", "ingresos", "obligaciones", "historial", "mas", "rachas", "proyeccion", "objetivos", "juego", "ajustes"]);
+  const PANTALLAS = new Set(["inicio", "ingresos", "obligaciones", "historial", "mas", "rachas", "proyeccion", "objetivos", "juego", "ajustes", "consejos", "sugerencias"]);
   app.post("/api/eventos", requireAuth, h(async (req, res) => {
     const lista = Array.isArray(req.body?.eventos) ? req.body.eventos.slice(0, 50) : [];
     for (const e of lista) {
-      if (e?.tipo === "abrir") await track(req.user, "abrir");
+      if (e?.tipo === "abrir") { await repo.touchSeen(req.user.id); await track(req.user, "abrir"); }
+      else if (e?.tipo === "salir") { await repo.clearSeen(req.user.id); await track(req.user, "salir"); }
       else if (e?.tipo === "pantalla" && PANTALLAS.has(e.detalle)) await track(req.user, "pantalla", e.detalle);
     }
     res.status(204).end();
+  }));
+
+  /* Latido: la app lo envía cada minuto mientras está abierta y a la vista. Así el panel sabe quién está activo ahora. */
+  app.post("/api/latido", requireAuth, h(async (req, res) => { await repo.touchSeen(req.user.id); res.status(204).end(); }));
+
+  /* Buzón: sugerencias o problemas. Máximo 5 por hora por persona. */
+  const TIPOS_SUG = new Set(["sugerencia", "problema", "otro"]);
+  app.post("/api/sugerencias", requireAuth, h(async (req, res) => {
+    const tipo = TIPOS_SUG.has(req.body?.tipo) ? req.body.tipo : "sugerencia";
+    const mensaje = typeof req.body?.mensaje === "string"
+      ? req.body.mensaje.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f<>]/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1000) : "";
+    if (mensaje.length < 5) fail(400, "Cuéntanos un poco más (mínimo 5 letras).");
+    if ((await repo.countSugerenciasRecientes(req.user.id)) >= 5) fail(429, "Ya enviaste varios mensajes. Inténtalo de nuevo en un rato.");
+    await repo.createSugerencia(req.user.id, tipo, mensaje);
+    await track(req.user, "sugerencia", tipo);
+    res.status(201).json({ ok: true });
   }));
 
   app.get("/api/avisos", requireAuth, h(async (_req, res) => {
@@ -244,7 +283,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   }));
 
   /* ---------- administrador ---------- */
-  mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText });
+  mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser });
   app.use("/admin", express.static(fileURLToPath(new URL("../admin/", import.meta.url)), { index: "index.html", maxAge: "1h" }));
 
   /* ---------- errores ---------- */

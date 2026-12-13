@@ -62,7 +62,7 @@ test("detalle del usuario con resumen financiero y eventos", async () => {
   assert.equal(r.body.finanzas.resumen.obligaciones, 300);
   assert.equal(r.body.finanzas.resumen.moneda, "COP");
   const tipos = r.body.eventos.map(e => e.tipo + ":" + e.detalle).sort();
-  assert.deepEqual(tipos, ["abrir:", "guardar:", "pantalla:ingresos", "registro:correo"], "solo se guardan eventos válidos");
+  assert.deepEqual(tipos, ["abrir:", "guardar:agregó 1 ingreso fijo, agregó 1 gasto puntual", "pantalla:ingresos", "registro:correo"], "solo eventos válidos, y guardar cuenta qué se hizo");
   assert.equal((await request(app).get("/api/admin/usuarios/9999").set(...A)).status, 404);
 });
 
@@ -94,7 +94,7 @@ test("cerrar sesiones y eliminar usuario con confirmación", async () => {
   const mal = await request(app).delete(`/api/admin/usuarios/${ana.usuario.id}`).set(...A).send({ confirmacion: "si" });
   assert.equal(mal.status, 400);
   const ok = await request(app).delete(`/api/admin/usuarios/${ana.usuario.id}`).set(...A).send({ confirmacion: "ana@test.com" });
-  assert.equal(ok.status, 204);
+  assert.equal(ok.status, 200);
   assert.equal((await request(app).get("/api/admin/usuarios").set(...A)).body.total, 1);
 });
 

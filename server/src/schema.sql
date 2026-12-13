@@ -51,3 +51,27 @@ CREATE TABLE IF NOT EXISTS avisos (
 CREATE INDEX IF NOT EXISTS sesiones_usuario_idx ON sesiones(usuario_id);
 CREATE INDEX IF NOT EXISTS eventos_fecha_idx ON eventos(creado_en);
 CREATE INDEX IF NOT EXISTS eventos_usuario_idx ON eventos(usuario_id);
+
+-- Presencia: se actualiza con un latido mientras la app está abierta y se borra al salir o cerrar sesión.
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS ultimo_visto TIMESTAMPTZ;
+
+-- Plantillas de correo del panel. Las que tienen "clave" las usa el servidor (bloqueo, eliminación).
+CREATE TABLE IF NOT EXISTS plantillas (
+  id         BIGSERIAL PRIMARY KEY,
+  clave      TEXT UNIQUE,
+  nombre     TEXT NOT NULL,
+  asunto     TEXT NOT NULL,
+  mensaje    TEXT NOT NULL,
+  creado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Buzón: sugerencias y problemas que envían los usuarios desde la app.
+CREATE TABLE IF NOT EXISTS sugerencias (
+  id          BIGSERIAL PRIMARY KEY,
+  usuario_id  BIGINT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  tipo        TEXT NOT NULL,
+  mensaje     TEXT NOT NULL,
+  estado      TEXT NOT NULL DEFAULT 'nueva',
+  creado_en   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sugerencias_estado_idx ON sugerencias(estado, creado_en);

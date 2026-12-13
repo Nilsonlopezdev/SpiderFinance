@@ -1,9 +1,14 @@
 /* Todas las consultas a PostgreSQL. Siempre con parámetros ($1, $2…), nunca pegando texto. */
 import { readFile } from "node:fs/promises";
+import { BASE, EJEMPLOS } from "./plantillas.js";
 
 export async function migrate(pool) {
   const sql = await readFile(new URL("./schema.sql", import.meta.url), "utf8");
   await pool.query(sql);
+  // Plantillas de sistema (si faltan) y ejemplos la primera vez.
+  const vacia = Number((await pool.query("SELECT count(*) AS n FROM plantillas")).rows[0].n) === 0;
+  for (const t of BASE) await pool.query("INSERT INTO plantillas (clave, nombre, asunto, mensaje) VALUES ($1, $2, $3, $4) ON CONFLICT (clave) DO NOTHING", [t.clave, t.nombre, t.asunto, t.mensaje]);
+  if (vacia) for (const t of EJEMPLOS) await pool.query("INSERT INTO plantillas (nombre, asunto, mensaje) VALUES ($1, $2, $3)", [t.nombre, t.asunto, t.mensaje]);
 }
 
 export function createRepo(pool) {
@@ -26,7 +31,7 @@ export function createRepo(pool) {
     linkProvider: (id, provider, sub) =>
       one(`UPDATE usuarios SET ${provider === "apple" ? "apple_sub" : "google_sub"} = $2 WHERE id = $1 RETURNING *`, [id, sub]),
 
-    touchUser: id => pool.query("UPDATE usuarios SET ultimo_acceso = now() WHERE id = $1", [id]),
+    touchUser: id => pool.query("UPDATE usuarios SET ultimo_acceso = now(), ultimo_visto = now() WHERE id = $1", [id]),
     deleteUser: id => pool.query("DELETE FROM usuarios WHERE id = $1", [id]),
 
     /* ---------- sesiones ---------- */
@@ -61,7 +66,7 @@ export function createRepo(pool) {
     /* ---------- eventos de uso ---------- */
     logEvent: (usuarioId, tipo, detalle = "") =>
       one("INSERT INTO eventos (usuario_id, tipo, detalle) VALUES ($1, $2, $3) RETURNING id, usuario_id, tipo, detalle, creado_en",
-        [usuarioId, tipo, String(detalle).slice(0, 60)]),
+        [usuarioId, tipo, String(detalle).slice(0, 200)]),
     eventsSince: since =>
       pool.query("SELECT usuario_id, tipo, detalle, creado_en FROM eventos WHERE creado_en >= $1 ORDER BY creado_en DESC LIMIT 200000", [since]).then(r => r.rows),
     eventsOf: (usuarioId, limit = 60) =>
@@ -69,9 +74,17 @@ export function createRepo(pool) {
     deleteOldEvents: () => pool.query("DELETE FROM eventos WHERE creado_en < now() - interval '180 days'"),
 
     /* ---------- administración de usuarios ---------- */
-    async listUsers({ q = "", limit = 50, offset = 0 } = {}) {
+    async listUsers({ q = "", limit = 50, offset = 0, filtro = "todos" } = {}) {
       const like = "%" + q.toLowerCase().replace(/[%_\\]/g, "") + "%";
-      const where = "WHERE lower(email) LIKE $1 OR lower(nombre) LIKE $1";
+      // Los filtros son una lista fija: nunca se pega texto del usuario en la consulta.
+      const FILTROS = {
+        todos: "", bloqueados: " AND bloqueado = true",
+        inactivos: " AND (ultimo_acceso IS NULL OR ultimo_acceso < now() - interval '30 days')",
+        nuevos: " AND creado_en > now() - interval '7 days'",
+        activos: " AND ultimo_visto > now() - interval '3 minutes'",
+        google: " AND google_sub IS NOT NULL", correo: " AND password_hash IS NOT NULL",
+      };
+      const where = "WHERE (lower(email) LIKE $1 OR lower(nombre) LIKE $1)" + (FILTROS[filtro] || "");
       const rows = (await pool.query(
         `SELECT id, nombre, email, creado_en, ultimo_acceso, bloqueado, password_hash IS NOT NULL AS con_password,
                 google_sub IS NOT NULL AS google, apple_sub IS NOT NULL AS apple
@@ -79,6 +92,38 @@ export function createRepo(pool) {
       const total = Number((await one(`SELECT count(*) AS n FROM usuarios ${where}`, [like])).n);
       return { rows, total };
     },
+    /* ---------- presencia ---------- */
+    touchSeen: id => pool.query("UPDATE usuarios SET ultimo_visto = now() WHERE id = $1", [id]),
+    clearSeen: id => pool.query("UPDATE usuarios SET ultimo_visto = NULL WHERE id = $1", [id]),
+    countActiveNow: async () => Number((await one("SELECT count(*) AS n FROM usuarios WHERE ultimo_visto > now() - interval '3 minutes'")).n),
+    countsForStatus: async () => ({
+      usuarios: Number((await one("SELECT count(*) AS n FROM usuarios")).n),
+      eventos: Number((await one("SELECT count(*) AS n FROM eventos")).n),
+      buzonNuevas: Number((await one("SELECT count(*) AS n FROM sugerencias WHERE estado = 'nueva'")).n),
+    }),
+    dbSize: async () => { try { return Number((await one("SELECT pg_database_size(current_database()) AS n")).n); } catch { return null; } },
+
+    /* ---------- plantillas ---------- */
+    listPlantillas: () => pool.query("SELECT id, clave, nombre, asunto, mensaje FROM plantillas ORDER BY clave IS NULL, nombre").then(r => r.rows),
+    plantillaByClave: clave => one("SELECT id, clave, nombre, asunto, mensaje FROM plantillas WHERE clave = $1", [clave]),
+    plantillaById: id => one("SELECT id, clave, nombre, asunto, mensaje FROM plantillas WHERE id = $1", [id]),
+    createPlantilla: (nombre, asunto, mensaje) => one("INSERT INTO plantillas (nombre, asunto, mensaje) VALUES ($1, $2, $3) RETURNING id, clave, nombre, asunto, mensaje", [nombre, asunto, mensaje]),
+    updatePlantilla: (id, nombre, asunto, mensaje) => one("UPDATE plantillas SET nombre = $2, asunto = $3, mensaje = $4 WHERE id = $1 RETURNING id, clave, nombre, asunto, mensaje", [id, nombre, asunto, mensaje]),
+    deletePlantilla: id => pool.query("DELETE FROM plantillas WHERE id = $1 AND clave IS NULL", [id]),
+
+    /* ---------- buzón ---------- */
+    createSugerencia: (usuarioId, tipo, mensaje) => one("INSERT INTO sugerencias (usuario_id, tipo, mensaje) VALUES ($1, $2, $3) RETURNING id", [usuarioId, tipo, mensaje]),
+    countSugerenciasRecientes: async usuarioId => Number((await one("SELECT count(*) AS n FROM sugerencias WHERE usuario_id = $1 AND creado_en > now() - interval '1 hour'", [usuarioId])).n),
+    listSugerencias: async estado => {
+      const ok = ["nueva", "leida", "resuelta"].includes(estado);
+      const rows = (await pool.query(
+        `SELECT s.id, s.tipo, s.mensaje, s.estado, s.creado_en, s.usuario_id, u.nombre, u.email
+         FROM sugerencias s JOIN usuarios u ON u.id = s.usuario_id ${ok ? "WHERE s.estado = $1" : ""} ORDER BY s.creado_en DESC LIMIT 200`, ok ? [estado] : [])).rows;
+      return rows;
+    },
+    setSugerenciaEstado: (id, estado) => one("UPDATE sugerencias SET estado = $2 WHERE id = $1 RETURNING id, estado", [id, estado]),
+    deleteSugerencia: id => pool.query("DELETE FROM sugerencias WHERE id = $1", [id]),
+
     allUsersBasic: () => pool.query("SELECT id, email, nombre, creado_en, bloqueado, google_sub IS NOT NULL AS google, apple_sub IS NOT NULL AS apple FROM usuarios").then(r => r.rows),
     setBlocked: (id, bloqueado) => one("UPDATE usuarios SET bloqueado = $2 WHERE id = $1 RETURNING *", [id, bloqueado]),
     sessionsCount: async id => Number((await one("SELECT count(*) AS n FROM sesiones WHERE usuario_id = $1 AND expira_en > now()", [id])).n),
