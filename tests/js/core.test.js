@@ -134,3 +134,95 @@ test("sw.js, app.js y cuenta.js tienen sintaxis válida (un error en sw.js deja 
   const { execFileSync } = require("node:child_process");
   for (const f of ["sw.js", "app.js", "cuenta.js", "core.js", "tema.js"]) execFileSync(process.execPath, ["--check", __dirname + "/../../movil/" + f]);
 });
+
+/* ---------- ahorro v2 ---------- */
+function ahorroBase() {
+  const db = C.blank();
+  const sueldo = C.addRecurring(db, "income", "Sueldo", 3000000, "2026-01", null);
+  const bono = C.addRecurring(db, "income", "Bono", 200000, "2026-01", null);
+  C.addRecurring(db, "obligation", "Arriendo", 1000000, "2026-01", null);
+  const meta = C.addGoal(db, "Viaje", 1000000);
+  return { db, sueldo, bono, meta };
+}
+
+test("ahorrar 1.000.000 con 200.000 al mes tarda 5 meses y un aporte extra lo acorta", () => {
+  assert.equal(C.monthsToGoal(1000000, 0, 200000), 5);
+  assert.equal(C.monthsToGoal(1000000, 0, 200000, 200000), 4);
+  assert.equal(C.monthsToGoal(1000000, 0, 150000), 7, "redondea hacia arriba");
+  assert.equal(C.monthsToGoal(1000000, 1200000, 200000), 0, "ya llegó");
+  assert.equal(C.monthsToGoal(1000000, 0, 0), null, "sin ritmo no hay fecha");
+});
+
+test("el descuento automático suma cada mes y cuenta como gasto y baja el resultado", () => {
+  const { db, bono, meta } = ahorroBase();
+  assert.deepEqual(C.setAuto(db, meta, bono, 200000, "2026-01"), { ok: true });
+  const g = db.goals[0];
+  assert.equal(C.goalSaved(db, g, "2026-05"), 1000000, "enero a mayo = 5 meses");
+  const d = C.monthData(db, "2026-03");
+  assert.equal(d.result, 2000000, "el ahorro baja el resultado");
+  assert.equal(d.ahorro, 200000);
+  assert.equal(d.available, 2000000);
+  assert.equal(d.obligations, d.rec_total + d.one_total + 200000);
+});
+
+test("no se puede apartar más de lo que tiene el ingreso elegido", () => {
+  const { db, bono, meta } = ahorroBase();
+  const otra = C.addGoal(db, "Moto", 500000);
+  assert.equal(C.setAuto(db, meta, bono, 150000, "2026-01").ok, true);
+  const r = C.setAuto(db, otra, bono, 100000, "2026-01");
+  assert.equal(r.ok, false, "solo quedan 50.000 libres del bono");
+  assert.equal(C.setAuto(db, otra, bono, 50000, "2026-01").ok, true);
+  assert.equal(C.setAuto(db, meta, 999, 1000, "2026-01").ok, false, "ingreso inexistente");
+});
+
+test("quitar o cambiar el descuento desde un mes no toca los meses anteriores", () => {
+  const { db, bono, meta } = ahorroBase();
+  C.setAuto(db, meta, bono, 200000, "2026-01");
+  C.setAuto(db, meta, bono, 100000, "2026-04");      // baja a 100.000 desde abril
+  const g = db.goals[0];
+  assert.equal(C.goalSaved(db, g, "2026-03"), 600000);
+  assert.equal(C.goalSaved(db, g, "2026-05"), 800000, "abril y mayo a 100.000");
+  C.stopAuto(db, meta, "2026-06");                    // se quita desde junio
+  assert.equal(C.goalSaved(db, g, "2026-12"), 800000, "desde junio ya no suma");
+});
+
+test("si el ingreso fijo termina, el descuento deja de aplicarse solo", () => {
+  const { db, bono, meta } = ahorroBase();
+  C.setAuto(db, meta, bono, 200000, "2026-01");
+  C.deactivateRecurring(db, "income", bono, "2026-04");
+  assert.equal(C.goalSaved(db, db.goals[0], "2026-12"), 600000, "solo enero a marzo");
+  assert.equal(C.monthData(db, "2026-06").ahorro, 0);
+});
+
+test("aportes voluntarios y retiros cambian lo ahorrado y el disponible del mes", () => {
+  const { db, meta } = ahorroBase();
+  assert.equal(C.contribute(db, meta, 300000, "2026-02", "2026-02-10"), true);
+  assert.equal(C.monthData(db, "2026-02").available, 2200000 - 300000);
+  assert.equal(C.withdraw(db, meta, 100000, "2026-03", "2026-03-05"), true);
+  assert.equal(C.goalSaved(db, db.goals[0], "2026-03"), 200000);
+  assert.equal(C.monthData(db, "2026-03").available, 2200000 + 100000, "un retiro devuelve dinero al mes");
+  assert.equal(C.withdraw(db, meta, 500000, "2026-03"), false, "no se puede sacar más de lo ahorrado");
+  assert.equal(C.withdraw(db, meta, 0, "2026-03"), false);
+});
+
+test("las metas viejas (sin reglas ni movimientos) se normalizan y siguen funcionando", () => {
+  const db = C.normalize({ seq: 5, goals: [{ id: 1, name: "Moto", target: 5000, saved: 1500, active: true }] });
+  assert.deepEqual(db.goals[0].rules, []);
+  assert.equal(C.goalSaved(db, db.goals[0], "2026-12"), 1500);
+  assert.equal(C.monthData(db, "2026-12").ahorro, 0);
+});
+
+test("alertas: texto distinto al pasar de 100% y de 150%", () => {
+  const mk = (inc, obl) => ({ income: inc, obligations: obl, result: inc - obl });
+  assert.equal(C.alertsOf(mk(1000, 500), .5, 90).length, 0);
+  assert.match(C.alertsOf(mk(1000, 950), .95, 90)[0], /95%/);
+  assert.match(C.alertsOf(mk(1000, 1300), 1.3, 90)[0], /130%.*faltan/);
+  assert.match(C.alertsOf(mk(1000, 1600), 1.6, 90)[0], /Alerta alta/);
+  assert.match(C.alertsOf(mk(0, 300), 0, 90)[0], /no has registrado ingresos/);
+});
+
+test("sugerencias: sin datos pide empezar; con déficit lo dice", () => {
+  assert.equal(C.suggestions(C.blank(), "2026-12")[0].titulo, "Empieza por tus ingresos");
+  const db = C.blank(); C.addRecurring(db, "income", "Sueldo", 1000, "2026-12", null); C.addRecurring(db, "obligation", "Renta", 1400, "2026-12", null);
+  assert.ok(C.suggestions(db, "2026-12").some(x => /superan/.test(x.titulo)));
+});

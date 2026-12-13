@@ -1,10 +1,13 @@
 /* Rutas del panel de administrador. Solo las pueden usar los correos de ADMIN_EMAILS. */
 import crypto from "node:crypto";
+import os from "node:os";
+import fs from "node:fs";
+import { renderTemplate } from "./plantillas.js";
 import { computeStats, financeSummary } from "./stats.js";
 
 const DAY = 864e5;
 
-export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText }) {
+export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser }) {
   const isAdmin = u => config.adminEmails.includes(u.email);
   const requireAdmin = [requireAuth, (req, _res, next) => (isAdmin(req.user) ? next() : next(Object.assign(new Error(), { status: 403 })))];
   const idParam = req => { const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) fail(400, "Id inválido."); return id; };
@@ -14,7 +17,10 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
   /* ---------- estadísticas y patrones de uso ---------- */
   app.get("/api/admin/estadisticas", requireAdmin, h(async (_req, res) => {
     const [users, events] = await Promise.all([repo.allUsersBasic(), repo.eventsSince(new Date(Date.now() - 30 * DAY))]);
-    res.json(computeStats({ users, events }));
+    const [activosAhora, c] = await Promise.all([repo.countActiveNow(), repo.countsForStatus()]);
+    const stats = computeStats({ users, events });
+    stats.totales.activosAhora = activosAhora; // activos de verdad: con la app abierta y sin haber cerrado sesión
+    res.json({ ...stats, buzonNuevas: c.buzonNuevas });
   }));
 
   /* Compatibilidad con la ruta anterior. */
@@ -52,7 +58,8 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
   app.get("/api/admin/usuarios", requireAdmin, h(async (req, res) => {
     const q = cleanText(String(req.query.q || ""), 80);
     const pagina = Math.max(1, Number(req.query.pagina) || 1), porPagina = 25;
-    const { rows, total } = await repo.listUsers({ q, limit: porPagina, offset: (pagina - 1) * porPagina });
+    const filtro = String(req.query.filtro || "todos");
+    const { rows, total } = await repo.listUsers({ q, limit: porPagina, offset: (pagina - 1) * porPagina, filtro });
     res.json({ total, pagina, porPagina, usuarios: rows.map(u => ({ ...u, id: Number(u.id) })) });
   }));
 
@@ -76,9 +83,11 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     if (id === Number(req.user.id)) fail(400, "No puedes bloquear tu propia cuenta.");
     const bloqueado = req.body?.bloqueado === true;
     await repo.setBlocked(id, bloqueado);
-    if (bloqueado) await repo.deleteSessionsOf(id);
+    if (bloqueado) { await repo.deleteSessionsOf(id); await repo.clearSeen(id); }
     await audit(req, bloqueado ? "bloqueo" : "desbloqueo", String(id));
-    res.json({ bloqueado });
+    const u = await repo.userById(id);
+    const correoEnviado = bloqueado && req.body?.notificar !== false ? await notifyUser(u, "bloqueo", cleanText(req.body?.motivo, 300)) : false;
+    res.json({ bloqueado, correoEnviado });
   }));
 
   app.post("/api/admin/usuarios/:id/cerrar-sesiones", requireAdmin, h(async (req, res) => {
@@ -93,9 +102,10 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     if (id === Number(req.user.id)) fail(400, "Para eliminar tu propia cuenta usa la app.");
     if (req.body?.confirmacion !== u.email) fail(400, "Escribe el correo del usuario para confirmar.");
     await repo.deleteUser(id);
-    await audit(req, "elimino_usuario", String(id));
+    await audit(req, "elimino_usuario", `${u.nombre || "Sin nombre"} (${u.email})`);
     logger.info?.(`Administrador ${req.user.email} eliminó la cuenta ${id}.`);
-    res.status(204).end();
+    const correoEnviado = req.body?.notificar !== false ? await notifyUser(u, "eliminacion", cleanText(req.body?.motivo, 300)) : false;
+    res.json({ correoEnviado });
   }));
 
   /* ---------- avisos dentro de la app ---------- */
@@ -125,6 +135,7 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     if (!sendMail) fail(503, "El correo no está configurado en el servidor (SMTP_URL en .env).");
     const asunto = cleanText(req.body?.asunto, 120), mensaje = String(req.body?.mensaje || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);
     if (!asunto || !mensaje) fail(400, "Escribe el asunto y el mensaje.");
+    const cuerpo = mensaje.includes("{{nombre}}") ? mensaje : "Hola {{nombre}},\n\n" + mensaje; // saludo automático si no usaste la variable
     const para = req.body?.para;
     let destinos;
     if (para === "todos") destinos = await repo.allActiveEmails();
@@ -134,11 +145,84 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     for (const d of destinos) {
       // Un correo por persona: nadie ve las direcciones de los demás.
       try {
-        await sendMail({ to: d.email, subject: asunto, text: `Hola ${cleanText(d.nombre, 80)},\n\n${mensaje}\n\n— SpiderFinance` });
+        await sendMail({ to: d.email, subject: asunto, text: renderTemplate(cuerpo, { nombre: cleanText(d.nombre, 80) }) + "\n\n— SpiderFinance" });
         enviados++;
       } catch (e) { fallidos++; logger.error?.(`No se pudo enviar a ${d.email}: ${e.message}`); }
     }
     await audit(req, "envio_correo", `${enviados}/${destinos.length}`);
     res.json({ enviados, fallidos });
+  }));
+
+  /* ---------- plantillas de correo ---------- */
+  const tplFields = req => {
+    const nombre = cleanText(req.body?.nombre, 60), asunto = cleanText(req.body?.asunto, 120);
+    const mensaje = String(req.body?.mensaje || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);
+    if (!nombre || !asunto || !mensaje) fail(400, "Escribe nombre, asunto y mensaje.");
+    return { nombre, asunto, mensaje };
+  };
+  app.get("/api/admin/plantillas", requireAdmin, h(async (_req, res) => res.json({ plantillas: await repo.listPlantillas() })));
+  app.post("/api/admin/plantillas", requireAdmin, h(async (req, res) => {
+    const f = tplFields(req);
+    const p = await repo.createPlantilla(f.nombre, f.asunto, f.mensaje);
+    await audit(req, "creo_plantilla", String(p.id));
+    res.status(201).json({ plantilla: p });
+  }));
+  app.put("/api/admin/plantillas/:id", requireAdmin, h(async (req, res) => {
+    const id = idParam(req), f = tplFields(req);
+    const p = await repo.updatePlantilla(id, f.nombre, f.asunto, f.mensaje);
+    if (!p) fail(404, "Esa plantilla no existe.");
+    await audit(req, "edito_plantilla", String(id));
+    res.json({ plantilla: p });
+  }));
+  app.delete("/api/admin/plantillas/:id", requireAdmin, h(async (req, res) => {
+    const id = idParam(req), p = await repo.plantillaById(id);
+    if (!p) fail(404, "Esa plantilla no existe.");
+    if (p.clave) fail(400, "Las plantillas del sistema no se pueden borrar, solo editar.");
+    await repo.deletePlantilla(id);
+    res.status(204).end();
+  }));
+
+  /* ---------- buzón de sugerencias ---------- */
+  app.get("/api/admin/buzon", requireAdmin, h(async (req, res) => {
+    const rows = await repo.listSugerencias(String(req.query.estado || ""));
+    res.json({ mensajes: rows.map(r => ({ ...r, id: Number(r.id), usuario_id: Number(r.usuario_id) })) });
+  }));
+  app.post("/api/admin/buzon/:id/estado", requireAdmin, h(async (req, res) => {
+    const estado = String(req.body?.estado || "");
+    if (!["nueva", "leida", "resuelta"].includes(estado)) fail(400, "Estado inválido.");
+    const r = await repo.setSugerenciaEstado(idParam(req), estado);
+    if (!r) fail(404, "Ese mensaje no existe.");
+    res.json({ estado });
+  }));
+  app.delete("/api/admin/buzon/:id", requireAdmin, h(async (req, res) => { await repo.deleteSugerencia(idParam(req)); res.status(204).end(); }));
+
+  /* ---------- estado del servidor ---------- */
+  app.get("/api/admin/servidor", requireAdmin, h(async (_req, res) => {
+    const gb = n => Math.round(n / 1e8) / 10;
+    let disco = null;
+    try { const st = fs.statfsSync("/"); disco = { totalGB: gb(st.bsize * st.blocks), libreGB: gb(st.bsize * st.bavail) }; } catch { /* no disponible */ }
+    // Última copia de seguridad: el archivo .dump más reciente de la carpeta de copias.
+    let copia = { estado: "sin-datos", ultima: null, cantidad: 0 };
+    try {
+      const dir = config.backupDir || "/var/backups/spiderfinance";
+      const files = fs.readdirSync(dir).filter(f => f.endsWith(".dump")).map(f => ({ f, t: fs.statSync(`${dir}/${f}`).mtimeMs })).sort((a, b) => b.t - a.t);
+      copia = files.length
+        ? { estado: Date.now() - files[0].t < 36 * 36e5 ? "ok" : "atrasada", ultima: new Date(files[0].t).toISOString(), cantidad: files.length }
+        : { estado: "sin-copias", ultima: null, cantidad: 0 };
+    } catch { copia = { estado: "sin-carpeta", ultima: null, cantidad: 0 }; }
+    const [c, dbBytes] = await Promise.all([repo.countsForStatus(), repo.dbSize()]);
+    const mem = process.memoryUsage();
+    res.json({
+      version: config.version || "",
+      node: process.version,
+      encendidoHace: Math.round(process.uptime()),
+      sistemaEncendidoHace: Math.round(os.uptime()),
+      memoria: { procesoMB: Math.round(mem.rss / 1048576), libreGB: gb(os.freemem()), totalGB: gb(os.totalmem()) },
+      carga: os.loadavg().map(n => Math.round(n * 100) / 100),
+      disco, copia,
+      baseDatos: { MB: dbBytes === null ? null : Math.round(dbBytes / 1048576), usuarios: c.usuarios, eventos: c.eventos },
+      correoConfigurado: !!sendMail,
+      googleConfigurado: !!config.googleConfigurado,
+    });
   }));
 }
