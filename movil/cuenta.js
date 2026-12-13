@@ -106,6 +106,8 @@
 
     getData: () => call("/api/datos"),
     getAvisos: () => call("/api/avisos"),
+    sendSuggestion: (tipo, mensaje) => call("/api/sugerencias", { method: "POST", body: { tipo, mensaje } }),
+    heartbeat: () => call("/api/latido", { method: "POST", body: {} }),
     sendEvents: eventos => call("/api/eventos", { method: "POST", body: { eventos } }),
     putData: (datos, version) => call("/api/datos", { method: "PUT", body: { datos, version } }),
   };

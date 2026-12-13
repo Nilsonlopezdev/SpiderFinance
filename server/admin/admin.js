@@ -443,7 +443,7 @@
         <div class="grid kpis">
           <div class="kpi"><small>Servicio encendido</small><b>${dur(r.encendidoHace)}</b></div>
           <div class="kpi"><small>Laptop encendida</small><b>${dur(r.sistemaEncendidoHace)}</b></div>
-          <div class="kpi"><small>Carga (1 / 5 / 15 min)</small><b>${r.carga.join(" · ")}</b></div>
+          <div class="kpi"><small>Carga (1 / 5 / 15 min)</small><b class="sm">${r.carga.join(" · ")}</b></div>
           <div class="kpi"><small>Usuarios</small><b>${num(r.baseDatos.usuarios)}</b></div>
           <div class="kpi"><small>Base de datos</small><b>${r.baseDatos.MB === null ? "—" : r.baseDatos.MB + " MB"}</b></div>
           <div class="kpi"><small>Eventos guardados</small><b>${num(r.baseDatos.eventos)}</b></div></div>

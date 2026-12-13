@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "2.7.0";
+const VERSION = "2.8.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -101,7 +101,11 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") flushEvents();
   else if (ACC.user) { trackEvent("abrir"); pull().then(loadAvisos); }
 });
-setInterval(() => { if (document.visibilityState === "visible") loadAvisos(); }, 5 * 60e3);
+setInterval(() => { if (document.visibilityState === "visible") loadAvisos(); }, 60e3);
+// Presencia: mientras la app está abierta y visible avisa cada minuto; al salir, lo marca.
+setInterval(() => { if (document.visibilityState === "visible" && ACC.user) ACC.heartbeat().catch(() => {}); }, 60e3);
+addEventListener("pagehide", () => { if (ACC.user) trackEvent("salir"); flushEvents(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && ACC.user) { trackEvent("salir"); flushEvents(); } });
 
 let avisos = [];
 const CLOSED_KEY = "spiderfinance.avisos.cerrados";
@@ -110,11 +114,17 @@ async function loadAvisos() {
   try {
     const closed = new Set(ls.get(CLOSED_KEY) || []);
     avisos = (await ACC.getAvisos()).avisos.filter(a => !closed.has(a.id));
-    if (st.page === "inicio") rerender();
+    paintNotices();
   } catch (e) {}
 }
+function paintNotices() {
+  let box = $("#notices");
+  if (!box) { box = document.createElement("div"); box.id = "notices"; box.className = "notices"; document.body.appendChild(box); }
+  const html = avisosHtml();
+  if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
+}
 function avisosHtml() {
-  return avisos.map(a => `<div class="card notice" role="status"><div class="row"><div class="sp"><b>${esc(a.titulo)}</b><p>${esc(a.mensaje)}</p></div>
+  return avisos.map(a => `<div class="card notice float" role="status"><div class="row"><div class="sp"><b>${esc(a.titulo)}</b><p>${esc(a.mensaje)}</p></div>
     <button class="x" data-act="aviso-cerrar" data-id="${a.id}" aria-label="Cerrar aviso">✕</button></div></div>`).join("");
 }
 
@@ -138,7 +148,7 @@ const history = (n = 18) => C_.history(db, nowKey(), n);
 const status = C_.status, ratioOf = C_.ratioOf;
 const streakInfo = () => C_.streakInfo(db, nowKey());
 const streakDays = count => C_.streakDays(count, today());
-const alertsOf = (d, ratio) => C_.alertsOf(d, ratio, S().alert_threshold);
+const alertsOf = (d, ratio) => C_.alertsOf(d, ratio, S().alert_threshold, S().currency);
 
 let toastTimer = null;
 function toast(text) {
@@ -150,7 +160,7 @@ function toast(text) {
 
 /* ---------- estado de la interfaz ---------- */
 const st = { page: "inicio", month: nowKey(), form: null, confirm: null };
-const PAGES = { auth: 0, inicio: 0, ingresos: 0, obligaciones: 0, historial: 0, mas: 0, rachas: 1, proyeccion: 1, objetivos: 1, juego: 1, ajustes: 1 };
+const PAGES = { auth: 0, inicio: 0, ingresos: 0, obligaciones: 0, historial: 0, mas: 0, rachas: 1, proyeccion: 1, objetivos: 1, consejos: 1, sugerencias: 1, juego: 1, ajustes: 1 };
 const WITH_MONTH = new Set(["inicio", "ingresos", "obligaciones", "proyeccion"]);
 const $ = (s, el = document) => el.querySelector(s);
 const IC = {
@@ -195,7 +205,7 @@ function viewInicio() {
   const [sState, sCount] = streakInfo(), days = streakDays(sCount), found = alertsOf(d, ratio);
   const R = 88, CIRC = 2 * Math.PI * R;
   const first = ACC.user && ACC.user.nombre ? esc(ACC.user.nombre.split(" ")[0]) : "";
-  return `<section class="page">${avisosHtml()}
+  return `<section class="page">
   ${first ? `<div class="hello"><span>Hola, <b>${first}</b></span><small>Así va tu mes.</small></div>` : ""}
   <div class="hero" style="--c:${accent}">
     <svg class="ring" viewBox="0 0 200 200"><circle class="ring-track" cx="100" cy="100" r="${R}"/>
@@ -213,6 +223,10 @@ function viewInicio() {
   <div class="card flat"><div class="row"><div class="tile-ico" style="--c:${C.red};--bg-c:var(--red-dark)">${ico("wallet")}</div>
     <div><div class="small muted">Obligaciones totales</div><div class="big">${money(d.obligations)}</div></div></div>
     <div style="--c:${C.red};margin-top:6px"><div class="list-dot"><span>Recurrentes</span><b>${money(d.rec_total)}</b></div><div class="list-dot"><span>Puntuales</span><b>${money(d.one_total)}</b></div></div></div>
+
+  ${d.ahorro > 0 || d.available !== d.result ? `<div class="card flat"><div class="row"><div class="tile-ico" style="--c:${C.blue};--bg-c:var(--blue-dark)">${ico("target")}</div>
+    <div><div class="small muted">Dinero disponible</div><div class="big">${money(d.available)}</div></div></div>
+    <div style="--c:${C.blue};margin-top:6px"><div class="list-dot"><span>Resultado del mes</span><b>${money(d.result)}</b></div><div class="list-dot"><span>Apartado para ahorro</span><b>${money(d.ahorro)}</b></div></div></div>` : ""}
 
   <div class="card"><div class="row"><div class="tile-ico" style="--c:var(--purple);--bg-c:var(--purple-dark)">${ico("bell")}</div>
     <div class="sp"><b>Alertas</b><div class="small muted">${found.length ? found[0] : "Todo en orden por ahora."}</div></div></div>
@@ -336,7 +350,7 @@ function viewHistorial() {
 }
 
 function viewMas() {
-  const items = [["rachas", "racha_al_ras", "Rachas", "Meses seguidos con el mismo resultado"], ["proyeccion", "seccion_proyeccion", "Proyección", "Anticipa el resultado del mes"], ["objetivos", "seccion_objetivos", "Objetivos de ahorro", "Metas y aportes"], ["juego", "seccion_juego", "Mini juego", "Un reto para tu criterio financiero"], ["ajustes", "seccion_ajustes", "Configuración", "Moneda, alertas y más"]];
+  const items = [["rachas", "racha_al_ras", "Rachas", "Meses seguidos con el mismo resultado"], ["proyeccion", "seccion_proyeccion", "Proyección", "Anticipa el resultado del mes"], ["objetivos", "seccion_objetivos", "Objetivos de ahorro", "Metas y aportes"], ["consejos", "seccion_proyeccion", "Sugerencias de uso", "Ideas según tus datos"], ["sugerencias", "seccion_objetivos", "Buzón de sugerencias", "Cuéntanos qué mejorar o qué falla"], ["juego", "seccion_juego", "Mini juego", "Un reto para tu criterio financiero"], ["ajustes", "seccion_ajustes", "Configuración", "Moneda, alertas y más"]];
   return `<section class="page">${secTitle("Más", "Todas las secciones de SpiderFinance.")}
   ${items.map(([to, a, t, s]) => `<button class="card link" data-act="go" data-to="${to}">${img(a)}<div><b>${t}</b><div class="small muted">${s}</div></div>${ico("chev").replace("<svg", '<svg class="chev"')}</button>`).join("")}</section>`;
 }
@@ -368,37 +382,86 @@ function viewProyeccion() {
 }
 
 const GOAL_IDEAS = ["Viaje", "Emergencias", "Celular", "Moto", "Estudios", "Casa"];
+const nextKey = () => nextM(nowKey());
+const fixedIncomes = (month = nowKey()) => activeRecurring("income", month);
+const monthsText = (n, extra) => n === null ? "Activa un descuento automático para calcular cuánto falta." : n === 0 ? "¡Ya alcanzas la meta!" : `${extra ? "Con este aporte llegarías" : "Llegarías"} en ${n} ${n === 1 ? "mes" : "meses"}.`;
+function goalInfo(g) {
+  const saved = C_.goalSaved(db, g), monthly = C_.autoAmountIn(db, g, nowKey()), rule = C_.currentRule(g, nowKey());
+  return { saved, monthly, rule, months: C_.monthsToGoal(g.target, saved, monthly) };
+}
+function incomeSelect(id, selected) {
+  const list = fixedIncomes();
+  return list.length ? `<select class="field" id="${id}">${list.map(i => `<option value="${i.id}" ${i.id === selected ? "selected" : ""}>${esc(i.concept)} · ${money(i.amount)}</option>`).join("")}</select>`
+    : `<div class="small muted">Para descontar solo necesitas un ingreso fijo (por ejemplo tu sueldo). Regístralo en Ingresos y vuelve aquí.</div>`;
+}
 function goalForm() {
   const f = st.form;
   const head = (emoji, title, sub) => `<div class="fun-head"><span class="fun-emoji" aria-hidden="true">${emoji}</span><div><h4>${title}</h4><p>${sub}</p></div></div>`;
-  const money$ = (id, ph) => `<div class="money"><span aria-hidden="true">$</span><input class="field" id="${id}" placeholder="${ph}" inputmode="decimal" autocomplete="off"></div><div class="preview" id="f-preview" aria-live="polite"></div>`;
+  const money$ = (id, ph, val = "") => `<div class="money"><span aria-hidden="true">$</span><input class="field" id="${id}" placeholder="${ph}" value="${val}" inputmode="decimal" autocomplete="off"></div>`;
+  const prev = `<div class="preview" id="f-preview" aria-live="polite"></div>`;
+  const btns = (ok, label, id = "") => `<div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue fun-save" data-act="${ok}" ${id ? `data-id="${id}"` : ""}>${label}</button></div>`;
   if (f.mode === "new") return `<div class="form fun" style="--c:${C.blue}">${head(ico("target"), "Nuevo objetivo", "Ponle nombre y define cuánto quieres ahorrar.")}
     <div class="chips" aria-label="Ideas rápidas">${GOAL_IDEAS.map(t => chip("chip-goal", `data-val="${t}"`, t)).join("")}</div>
     <label class="lbl" for="g-name">¿Para qué?</label><input class="field" id="g-name" maxlength="60" placeholder="Ej. Viaje a la costa" autocomplete="off">
-    <label class="lbl" for="g-target">¿Cuánto necesitas?</label>${money$("g-target", "0")}
-    <div class="err" id="f-err" role="alert"></div><div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue fun-save" data-act="goal-save">Crear objetivo</button></div></div>`;
+    <label class="lbl" for="g-target">¿Cuánto necesitas?</label>${money$("g-target", "0")}${prev}
+    <label class="lbl">¿Cómo vas a ahorrar?</label>
+    <div class="chips">${chip("chip-how", 'data-val="manual"', "Aportes cuando quiera", !f.auto)}${chip("chip-how", 'data-val="auto"', "Descuento automático", f.auto)}</div>
+    ${f.auto ? `<label class="lbl" for="g-inc">De qué ingreso fijo</label>${incomeSelect("g-inc")}
+      <label class="lbl" for="g-auto">Cuánto por mes</label>${money$("g-auto", "0")}<div class="small muted" id="g-auto-prev"></div>` : ""}
+    <div class="err" id="f-err" role="alert"></div>${btns("goal-save", "Crear objetivo")}</div>`;
   const g = db.goals.find(x => x.id === f.id); if (!g) return "";
-  if (f.mode === "contribute") return `<div class="form fun" style="--c:${C.blue}">${head(ico("income"), `Aportar a «${esc(g.name)}»`, `Faltan ${money(Math.max(g.target - g.saved, 0))} para completar la meta.`)}
-    <label class="lbl" for="g-amount">¿Cuánto aportas?</label>${money$("g-amount", "0")}<div class="err" id="f-err" role="alert"></div>
-    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn blue fun-save" data-act="goal-contribute" data-id="${g.id}">Guardar aporte</button></div></div>`;
-  return `<div class="form fun" style="--c:${C.red}">${head(ico("trash"), `Eliminar «${esc(g.name)}»`, "El objetivo dejará de mostrarse. Tus ingresos y obligaciones no cambian.")}
+  const info = goalInfo(g);
+  if (f.mode === "contribute") return `<div class="form fun" style="--c:${C.blue}">${head(ico("income"), `Aportar a «${esc(g.name)}»`, `Faltan ${money(Math.max(g.target - info.saved, 0))}. Se descuenta de tu dinero disponible de este mes.`)}
+    <label class="lbl" for="g-amount">¿Cuánto aportas?</label>${money$("g-amount", "0")}${prev}<div class="small muted" id="g-calc"></div><div class="err" id="f-err" role="alert"></div>${btns("goal-contribute", "Guardar aporte", g.id)}</div>`;
+  if (f.mode === "withdraw") return `<div class="form fun" style="--c:${C.amber}">${head(ico("wallet"), `Retirar de «${esc(g.name)}»`, `Tienes ${money(info.saved)} ahorrados. Lo que retires vuelve a tu dinero disponible.`)}
+    <label class="lbl" for="g-amount">¿Cuánto retiras?</label>${money$("g-amount", "0")}${prev}<div class="err" id="f-err" role="alert"></div>${btns("goal-withdraw", "Retirar", g.id)}</div>`;
+  if (f.mode === "auto") {
+    const cur = info.rule;
+    return `<div class="form fun" style="--c:${C.green}">${head(ico("repeat"), `Descuento automático · «${esc(g.name)}»`, "Se aparta cada mes de un ingreso fijo. No cuenta como gasto: sale de tu dinero disponible.")}
+    <label class="lbl" for="g-inc">De qué ingreso fijo</label>${incomeSelect("g-inc", cur && cur.incomeId)}
+    <label class="lbl" for="g-auto">Cuánto por mes</label>${money$("g-auto", "0", cur ? cur.amount : "")}<div class="small muted" id="g-auto-prev"></div>
+    <label class="lbl">¿Desde cuándo?</label><div class="chips">${chip("chip-from", 'data-val="now"', "Este mes", f.from !== "next")}${chip("chip-from", 'data-val="next"', "Desde el próximo mes", f.from === "next")}</div>
+    <div class="err" id="f-err" role="alert"></div>
+    <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button>${cur ? `<button class="btn sec2" data-act="goal-auto-stop" data-id="${g.id}">Quitar descuento</button>` : ""}<button class="btn blue fun-save" data-act="goal-auto-save" data-id="${g.id}">Guardar</button></div></div>`;
+  }
+  return `<div class="form fun" style="--c:${C.red}">${head(ico("trash"), `Eliminar «${esc(g.name)}»`, "El objetivo dejará de mostrarse y el descuento automático se detiene.")}
     <div class="row"><button class="btn sec2" data-act="form-cancel">Cancelar</button><button class="btn danger" data-act="goal-delete" data-id="${g.id}">Sí, eliminar</button></div></div>`;
 }
 
 function viewObjetivos() {
-  const goals = db.goals.filter(g => g.active !== false).slice().reverse();
-  const saved = goals.reduce((t, g) => t + g.saved, 0), target = goals.reduce((t, g) => t + g.target, 0), creating = st.form && st.form.mode === "new";
-  return `<section class="page">${backBtn()}${secTitle("Objetivos de ahorro", "Crea metas y registra aportes sin alterar tu resultado mensual.", "seccion_objetivos")}
-  <div class="kpis">${kpi("Objetivos", goals.length)}${kpi("Ahorrado", money(saved), C.green)}${kpi("Progreso", (target ? Math.round(saved / target * 100) : 0) + "%", C.blue)}</div>
+  const goals = db.goals.filter(g => g.active !== false).slice().reverse(), infos = new Map(goals.map(g => [g.id, goalInfo(g)]));
+  const saved = goals.reduce((t, g) => t + infos.get(g.id).saved, 0), target = goals.reduce((t, g) => t + g.target, 0), creating = st.form && st.form.mode === "new";
+  return `<section class="page">${backBtn()}${secTitle("Objetivos de ahorro", "Ahorra a tu ritmo: aportes libres o un descuento automático. No cuenta como gasto; baja tu dinero disponible.", "seccion_objetivos")}
+  <div class="kpis">${kpi("Objetivos", goals.length)}${kpi("Ahorrado", money(saved), C.green)}${kpi("Progreso", (target ? Math.round(Math.min(saved / target, 1) * 100) : 0) + "%", C.blue)}</div>
   <button class="btn block ${creating ? "sec2" : ""}" data-act="goal-new">${creating ? "✕  Cerrar formulario" : "＋  Crear objetivo"}</button>
   ${creating ? goalForm() : ""}
   ${goals.length ? goals.map(g => {
-    const r = Math.min(g.saved / g.target, 1), done = r >= 1, c = done ? C.green : r < .5 ? C.blue : r < .8 ? C.amber : C.green, open = st.form && st.form.id === g.id;
+    const info = infos.get(g.id), r = Math.max(0, Math.min(info.saved / g.target, 1)), done = r >= 1, c = done ? C.green : r < .5 ? C.blue : r < .8 ? C.amber : C.green, open = st.form && st.form.id === g.id;
+    const inc = info.rule && activeRecurring("income", nowKey()).find(i => i.id === info.rule.incomeId);
     return `<div class="card flat" style="margin-top:10px"><div class="row"><div class="sp"><b style="color:${done ? C.green : "inherit"}">${done ? "✓ " : ""}${esc(g.name)}</b>
-      <div class="small muted">${money(g.saved)} de ${money(g.target)}${done ? " · ¡Meta cumplida!" : " · faltan " + money(g.target - g.saved)}</div></div><b style="color:${c};font-size:18px">${Math.round(r * 100)}%</b></div>
+      <div class="small muted">${money(info.saved)} de ${money(g.target)}${done ? " · ¡Meta cumplida!" : " · faltan " + money(g.target - info.saved)}</div></div><b style="color:${c};font-size:18px">${Math.round(r * 100)}%</b></div>
       <div style="margin:10px 0">${bar(r, c)}</div>
-      ${open ? goalForm() : `<div class="acts"><button class="btn sm" data-act="goal-contrib" data-id="${g.id}">＋ Aportar</button><button class="btn sm sec2" data-act="goal-del" data-id="${g.id}">✕ Eliminar</button></div>`}</div>`;
+      ${info.rule ? `<div class="small"><span class="tag">Automático</span> ${money(info.monthly)} al mes${inc ? " de " + esc(inc.concept) : ""}</div>` : ""}
+      ${!done ? `<div class="small muted" style="margin-top:4px">${monthsText(info.months)}</div>` : ""}
+      ${open ? goalForm() : `<div class="acts"><button class="btn sm" data-act="goal-contrib" data-id="${g.id}">＋ Aportar</button><button class="btn sm sec2" data-act="goal-withdraw-open" data-id="${g.id}">Retirar</button><button class="btn sm sec2" data-act="goal-auto" data-id="${g.id}">Automático</button><button class="btn sm sec2" data-act="goal-del" data-id="${g.id}">✕</button></div>`}</div>`;
   }).join("") : `<div class="card empty flat" style="margin-top:10px">Todavía no tienes objetivos de ahorro.<br>Crea el primero con el botón de arriba.</div>`}</section>`;
+}
+
+function viewConsejos() {
+  const list = C_.suggestions(db, st.month, S().currency);
+  return `<section class="page">${backBtn()}${secTitle("Sugerencias de uso", "Ideas según lo que tienes registrado este mes.")}
+  ${list.map(x => `<div class="card flat" style="margin-top:10px"><b>${esc(x.titulo)}</b><p style="margin:4px 0 0" class="small muted">${esc(x.texto)}</p></div>`).join("")}</section>`;
+}
+
+const SUG_TIPOS = [["sugerencia", "Sugerencia"], ["problema", "Algo falla"], ["otro", "Otro"]];
+function viewSugerencias() {
+  if (!ACC.user) return `<section class="page">${backBtn()}${secTitle("Buzón de sugerencias", "Inicia sesión para escribirnos.")}</section>`;
+  return `<section class="page">${backBtn()}${secTitle("Buzón de sugerencias", "Cuéntanos qué mejorar o qué no funciona. Lo leemos.")}
+  <div class="form fun" style="--c:${C.blue}">
+    <div class="chips">${SUG_TIPOS.map(([v, t]) => chip("chip-sug", `data-val="${v}"`, t, (st.sugTipo || "sugerencia") === v)).join("")}</div>
+    <label class="lbl" for="s-msg">Tu mensaje</label><textarea class="field" id="s-msg" rows="5" maxlength="1000" placeholder="Escribe aquí…"></textarea>
+    <div class="err" id="f-err" role="alert"></div>
+    <button class="btn blue block" data-act="sug-send" ${st.busy ? "disabled" : ""}>Enviar</button></div></section>`;
 }
 
 function viewJuego() {
@@ -416,10 +479,10 @@ function viewAuth() {
   const reg = st.authMode === "registro", busy = st.busy;
   return `<section class="page auth">
   <div class="auth-hero"><img src="assets/logo.png" alt="" width="84" height="84"><h1>SpiderFinance</h1>
-    <p>${reg ? "Crea tu cuenta para guardar tus finanzas y verlas en cualquier dispositivo." : "Inicia sesión para ver tus finanzas."}</p></div>
+    <p>${reg ? "Únete: guarda tus finanzas y míralas desde cualquier dispositivo." : "Qué bueno verte. Entra para ver cómo va tu mes."}</p></div>
   <div class="seg" role="tablist">
     <button role="tab" aria-selected="${!reg}" data-act="auth-mode" data-mode="login">Iniciar sesión</button>
-    <button role="tab" aria-selected="${reg}" data-act="auth-mode" data-mode="registro">Crear cuenta</button>
+    <button role="tab" aria-selected="${reg}" data-act="auth-mode" data-mode="registro">Regístrate</button>
   </div>
   <form class="card flat" id="auth-form" novalidate>
     ${reg ? `<label class="lbl" for="a-name">Nombre</label><input class="field" id="a-name" autocomplete="name" maxlength="80" required>` : ""}
@@ -430,7 +493,7 @@ function viewAuth() {
       <button type="button" class="eye" data-act="toggle-pass" aria-label="Mostrar contraseña">${ico("eye")}</button></div>
     ${reg ? `<div class="small muted">Mínimo 8 caracteres.</div>` : ""}
     <div class="err" id="a-err" role="alert">${esc(st.authNotice || "")}</div>
-    <button class="btn block" type="submit" ${busy ? "disabled" : ""}>${busy ? "Un momento…" : reg ? "Crear cuenta" : "Iniciar sesión"}</button>
+    <button class="btn block" type="submit" ${busy ? "disabled" : ""}>${busy ? "Un momento…" : reg ? "Regístrate" : "Iniciar sesión"}</button>
   </form>
   ${ACC.googleClientId || isNative() ? `<div class="or"><span>o</span></div>
     ${isNative() ? `<button class="btn block sec2" data-act="google-native">${ico("google")} Continuar con Google</button>` : `<div id="gbtn" class="gbtn"></div>`}` : ""}
@@ -538,7 +601,7 @@ function viewAjustes() {
     <a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a>.</div></div></section>`;
 }
 
-const VIEWS = { auth: viewAuth, inicio: viewInicio, ingresos: () => viewRecords("income"), obligaciones: () => viewRecords("obligation"), historial: viewHistorial, mas: viewMas, rachas: viewRachas, proyeccion: viewProyeccion, objetivos: viewObjetivos, juego: viewJuego, ajustes: viewAjustes };
+const VIEWS = { auth: viewAuth, inicio: viewInicio, ingresos: () => viewRecords("income"), obligaciones: () => viewRecords("obligation"), historial: viewHistorial, mas: viewMas, rachas: viewRachas, consejos: viewConsejos, sugerencias: viewSugerencias, proyeccion: viewProyeccion, objetivos: viewObjetivos, juego: viewJuego, ajustes: viewAjustes };
 const TABS = [["inicio", "Inicio", "home"], ["ingresos", "Ingresos", "income"], ["obligaciones", "Obligaciones", "wallet"], ["historial", "Historial", "clock"], ["mas", "Más", "more"]];
 
 function render() {
@@ -640,22 +703,51 @@ document.addEventListener("click", async e => {
       const c = st.confirm; st.confirm = null;
       if (c.rec) C_.deactivateRecurring(db, c.kind, c.id, b.dataset.from === "now" ? st.month : nextM(st.month)); else C_.deleteMonthly(db, c.kind, c.id);
       save(); rerender(); break; }
-    case "goal-new": st.form = st.form && st.form.mode === "new" ? null : { mode: "new" }; st.focus = true; rerender(); break;
+    case "chip-sug": st.sugTipo = b.dataset.val; pick(b); break;
+    case "sug-send": {
+      const m = $("#s-msg").value.trim();
+      if (m.length < 5) { $("#f-err").textContent = "Escribe al menos 5 letras."; break; }
+      st.busy = true; ACC.sendSuggestion(st.sugTipo || "sugerencia", m).then(() => { st.busy = false; toast("¡Gracias! Lo recibimos."); location.hash = "#/mas"; }).catch(err => { st.busy = false; const e2 = $("#f-err"); if (e2) e2.textContent = err.status === 429 ? "Has enviado varios mensajes. Inténtalo más tarde." : err.message; }); break; }
+    case "goal-new": st.form = st.form && st.form.mode === "new" ? null : { mode: "new", auto: false }; st.focus = true; rerender(); break;
     case "goal-contrib": st.form = st.form && st.form.mode === "contribute" && st.form.id === id ? null : { mode: "contribute", id }; st.focus = true; rerender(); break;
+    case "goal-withdraw-open": st.form = { mode: "withdraw", id }; st.focus = true; rerender(); break;
+    case "goal-auto": st.form = { mode: "auto", id, from: "now" }; st.focus = true; rerender(); break;
     case "goal-del": st.form = { mode: "delete", id }; rerender(); break;
+    case "chip-how": st.form.auto = b.dataset.val === "auto"; st.form.draft = { n: $("#g-name").value, t: $("#g-target").value }; rerender(); { const n = $("#g-name"), t = $("#g-target"); if (n) n.value = st.form.draft.n; if (t) t.value = st.form.draft.t; } break;
+    case "chip-from": st.form.from = b.dataset.val; pick(b); break;
     case "goal-save": {
       const name = $("#g-name").value.trim(), t = parseAmount($("#g-target").value);
       if (!name || !(t > 0)) { $("#f-err").textContent = "Escribe un nombre y una meta mayor que cero."; break; }
       if (name.length > MAX_TEXT || t > MAX_AMOUNT) { $("#f-err").textContent = `Usa un nombre de hasta ${MAX_TEXT} letras y una meta razonable.`; break; }
-      C_.addGoal(db, name, t); save(); st.form = null; rerender(); break; }
+      let rule = null;
+      if (st.form.auto) {
+        const inc = $("#g-inc"), v = parseAmount($("#g-auto").value);
+        if (!inc || !(v > 0) || v > MAX_AMOUNT) { $("#f-err").textContent = "Elige un ingreso fijo y un descuento mayor que cero."; break; }
+        rule = { inc: Number(inc.value), v };
+      }
+      const gid = C_.addGoal(db, name, t);
+      if (rule) { const r = C_.setAuto(db, gid, rule.inc, rule.v, nowKey()); if (!r.ok) { C_.removeGoal(db, gid); db.goals = db.goals.filter(x => x.id !== gid); $("#f-err").textContent = r.error; break; } }
+      save(); st.form = null; rerender(); break; }
     case "goal-contribute": {
       const v = parseAmount($("#g-amount").value);
       if (!(v > 0) || v > MAX_AMOUNT) { $("#f-err").textContent = "Escribe un valor mayor que cero y razonable."; break; }
-      C_.contribute(db, id, v); save(); st.form = null; rerender(); break; }
+      C_.contribute(db, id, v, nowKey(), isoDate()); save(); st.form = null; rerender(); break; }
+    case "goal-withdraw": {
+      const v = parseAmount($("#g-amount").value);
+      if (!(v > 0) || v > MAX_AMOUNT) { $("#f-err").textContent = "Escribe un valor mayor que cero y razonable."; break; }
+      if (!C_.withdraw(db, id, v, nowKey(), isoDate())) { $("#f-err").textContent = "No puedes retirar más de lo que tienes ahorrado."; break; }
+      save(); st.form = null; rerender(); break; }
+    case "goal-auto-save": {
+      const inc = $("#g-inc"), v = parseAmount($("#g-auto").value);
+      if (!inc || !(v > 0) || v > MAX_AMOUNT) { $("#f-err").textContent = "Elige un ingreso fijo y un descuento mayor que cero."; break; }
+      const r = C_.setAuto(db, id, Number(inc.value), v, st.form.from === "next" ? nextKey() : nowKey());
+      if (!r.ok) { $("#f-err").textContent = r.error; break; }
+      save(); st.form = null; rerender(); toast("Descuento automático guardado"); break; }
+    case "goal-auto-stop": C_.stopAuto(db, id, st.form.from === "next" ? nextKey() : nowKey()); save(); st.form = null; rerender(); toast("Descuento automático quitado"); break;
     case "goal-delete": C_.removeGoal(db, id); save(); st.form = null; rerender(); break;
     case "aviso-cerrar": {
       const closed = ls.get(CLOSED_KEY) || []; closed.push(id); ls.set(CLOSED_KEY, closed.slice(-100));
-      avisos = avisos.filter(a => a.id !== id); rerender(); break; }
+      avisos = avisos.filter(a => a.id !== id); paintNotices(); break; }
     case "quiz": {
       const ok = parseAmount($("#q-ans").value) === 250000, m = $("#q-msg");
       m.style.color = ok ? C.green : C.red; m.textContent = ok ? "¡Correcto! Te quedan $250.000." : "Inténtalo de nuevo."; break; }
@@ -696,6 +788,13 @@ document.addEventListener("input", e => {
   if (["f-amount", "g-target", "g-amount"].includes(e.target.id)) { // vista previa del valor con puntos de miles
     const v = parseAmount(e.target.value), p = $("#f-preview");
     if (p) p.textContent = v > 0 && v <= MAX_AMOUNT ? "→ " + money(v) : "";
+    const gc = $("#g-calc"), g = st.form && db.goals.find(x => x.id === st.form.id);
+    if (gc && g) { const i = goalInfo(g); gc.textContent = v > 0 ? monthsText(C_.monthsToGoal(g.target, i.saved, i.monthly, v), true) : ""; }
+  }
+  if (e.target.id === "g-auto") {
+    const v = parseAmount(e.target.value), t = parseAmount(($("#g-target") || {}).value), g = st.form && st.form.id && db.goals.find(x => x.id === st.form.id), pv = $("#g-auto-prev");
+    const target = g ? g.target - C_.goalSaved(db, g) : t;
+    if (pv) pv.textContent = v > 0 && target > 0 ? monthsText(C_.monthsToGoal(target, 0, v)) : "";
   }
   if (e.target.id === "thr") { S().alert_threshold = Number(e.target.value); $("#thr-val").textContent = e.target.value + "%"; save(); }
 });

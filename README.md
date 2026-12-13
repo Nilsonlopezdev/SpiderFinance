@@ -59,6 +59,14 @@ curl http://127.0.0.1:3000/api/salud       # debe responder {"ok":true}
 La API escucha solo en `127.0.0.1`. Para publicarla usa **Cloudflare Tunnel** hacia `http://localhost:3000`
 (HTTPS gratis, sin abrir puertos) y copias de seguridad con `deploy/backup.sh`.
 
+### Correo del panel y copias
+
+- **Correo:** crea un Gmail solo para la app, activa la verificación en dos pasos y genera una *contraseña de aplicación*.
+  En `/opt/spiderfinance/server/.env`: `SMTP_URL=smtps://TU_CORREO%40gmail.com:CONTRASENA_APP@smtp.gmail.com:465` y `MAIL_FROM="SpiderFinance <TU_CORREO@gmail.com>"`.
+  Reinicia con `sudo systemctl restart spiderfinance-api`. Sin esto el panel no puede enviar correos.
+- **Copias:** pasos en el encabezado de `server/deploy/backup.sh` (carpeta `/var/backups/spiderfinance`, o `BACKUP_DIR`).
+- **Panel:** Resumen, Usuarios (filtros), Correo (uno, varios o todos, con plantillas), Plantillas, Buzón de sugerencias y Servidor.
+
 ### Google
 
 En Google Cloud Console → *APIs y servicios* → *Credenciales* crea IDs de cliente OAuth:

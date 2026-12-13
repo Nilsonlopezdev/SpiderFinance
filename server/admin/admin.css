@@ -156,3 +156,5 @@ details.raw pre { font: 12px/1.5 var(--mono); background: var(--bg); border: 1px
 .meter{height:10px;border-radius:99px;background:var(--panel2);overflow:hidden;margin-top:10px}
 .meter i{display:block;height:100%;border-radius:99px;transition:width .6s}
 code{background:var(--panel2);padding:1px 6px;border-radius:6px;font-size:.92em}
+.chosen-chip button{background:transparent;font-size:17px;line-height:1}
+.kpi b.sm{font-size:16px}
