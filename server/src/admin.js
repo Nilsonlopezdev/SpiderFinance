@@ -23,6 +23,13 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     res.json({ ...stats, buzonNuevas: c.buzonNuevas });
   }));
 
+  /* Actividad reciente por consulta. Respaldo del tiempo real: sirve aunque un proxy corte la conexión en vivo. */
+  app.get("/api/admin/actividad", requireAdmin, h(async (req, res) => {
+    const despues = Math.max(0, Number(req.query.despues) || 0);
+    const rows = await repo.recentEvents(despues, despues ? 100 : 25);
+    res.json({ eventos: rows.map(e => ({ ...e, id: Number(e.id), usuario_id: e.usuario_id && Number(e.usuario_id), nombre: e.nombre || "", email: e.email || "" })) });
+  }));
+
   /* Compatibilidad con la ruta anterior. */
   app.get("/api/admin/resumen", requireAdmin, h(async (_req, res) => {
     const [users, events] = await Promise.all([repo.allUsersBasic(), repo.eventsSince(new Date(Date.now() - 30 * DAY))]);
