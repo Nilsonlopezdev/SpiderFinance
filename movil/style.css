@@ -351,3 +351,6 @@ textarea.field{resize:vertical;min-height:110px;font:inherit}
 body.noanim .auth-hero img{animation:none}
 .seg [aria-selected="true"]{transition:transform .2s}
 .seg button:active{transform:scale(.96)}
+
+.linkbtn{background:none;border:0;padding:6px 0;color:var(--blue);font:inherit;font-weight:700;font-size:13px;cursor:pointer;text-align:left}
+.linkbtn:hover{text-decoration:underline}

@@ -86,6 +86,8 @@
     onChange(fn) { listeners.push(fn); },
 
     register: (nombre, email, password) => raw("/api/auth/registro", { method: "POST", body: { nombre, email, password } }).then(start),
+    forgot: email => raw("/api/auth/olvide", { method: "POST", body: { email } }),
+    resetPassword: (email, codigo, password) => raw("/api/auth/restablecer", { method: "POST", body: { email, codigo, password } }).then(start),
     login: (email, password) => raw("/api/auth/login", { method: "POST", body: { email, password } }).then(start),
     google: idToken => raw("/api/auth/google", { method: "POST", body: { idToken } }).then(start),
     apple: (idToken, nombre) => raw("/api/auth/apple", { method: "POST", body: { idToken, nombre } }).then(start),

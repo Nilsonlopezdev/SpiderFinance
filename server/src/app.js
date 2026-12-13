@@ -5,6 +5,7 @@ import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import { EventEmitter } from "node:events";
+import { randomInt, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createTokens, sha256 } from "./tokens.js";
 import { describeChanges } from "./cambios.js";
@@ -164,14 +165,18 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   /* ---------- rutas públicas ---------- */
   app.get("/api/salud", (_req, res) => res.json({ ok: true }));
 
-  app.post("/api/auth/registro", authLimiter, h(async (req, res) => {
-    const email = cleanEmail(req.body?.email);
-    const password = req.body?.password;
-    const nombre = cleanText(req.body?.nombre, 80);
+  function checkPassword(password, email) {
     if (typeof password !== "string" || password.length < 8) fail(400, "La contraseña debe tener al menos 8 caracteres.");
     // bcrypt solo lee los primeros 72 bytes: más largo no suma seguridad y se prestaría a confusión.
     if (Buffer.byteLength(password) > 72) fail(400, "La contraseña es demasiado larga (máximo 72 caracteres).");
     if (password.toLowerCase() === email || /^(.)\1+$/.test(password)) fail(400, "Elige una contraseña menos obvia.");
+  }
+
+  app.post("/api/auth/registro", authLimiter, h(async (req, res) => {
+    const email = cleanEmail(req.body?.email);
+    const password = req.body?.password;
+    const nombre = cleanText(req.body?.nombre, 80);
+    checkPassword(password, email);
     if (!nombre) fail(400, "Escribe tu nombre.");
     if (await repo.userByEmail(email)) fail(409, "Ya existe una cuenta con ese correo. Inicia sesión.");
     const user = await repo.createUser({ email, nombre, passwordHash: await bcrypt.hash(password, 12) });
@@ -185,6 +190,49 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     const ok = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
     if (!user || !user.password_hash || !ok) fail(401, "Correo o contraseña incorrectos.");
     await session(res, user);
+  }));
+
+  /* Recuperar contraseña: se pide un código de 6 dígitos por correo (vale 15 min, 5 intentos) y luego se elige la nueva.
+     La respuesta es siempre la misma exista o no la cuenta, para que nadie pueda averiguar qué correos están registrados. */
+  const RESET_MIN = 15, RESET_TRIES = 5;
+  const hashCode = (userId, code) => sha256(`reset:${userId}:${code}`);
+  app.post("/api/auth/olvide", authLimiter, emailLimiter, h(async (req, res) => {
+    if (!sendMail) fail(503, "La recuperación por correo no está disponible por ahora.");
+    const email = cleanEmail(req.body?.email);
+    const user = await repo.userByEmail(email);
+    if (user && !user.bloqueado) {
+      const prev = await repo.getReset(user.id);
+      if (!prev || Date.now() - new Date(prev.creado_en).getTime() > 60e3) { // como mucho un correo por minuto
+        try {
+          if (user.password_hash) {
+            const code = String(randomInt(0, 1e6)).padStart(6, "0");
+            await repo.saveReset(user.id, hashCode(user.id, code), new Date(Date.now() + RESET_MIN * 60e3));
+            await sendMail({ to: user.email, subject: "Tu código de SpiderFinance", text: `Hola ${user.nombre || ""},\n\nTu código para cambiar la contraseña es: ${code}\n\nVale ${RESET_MIN} minutos. Si no lo pediste tú, ignora este correo: tu contraseña no cambia.\n\n— SpiderFinance`.replace("Hola ,", "Hola,") });
+          } else {
+            await sendMail({ to: user.email, subject: "Tu cuenta de SpiderFinance", text: `Hola,\n\nPediste recuperar tu contraseña, pero tu cuenta entra con Google o Apple y no tiene contraseña. Usa ese botón en la pantalla de inicio.\n\n— SpiderFinance` });
+          }
+          await track(user, "clave_olvidada");
+        } catch (err) { logger.error?.(`No se pudo enviar el código a ${user.email}: ${err.message}`); }
+      }
+    }
+    res.json({ ok: true });
+  }));
+
+  app.post("/api/auth/restablecer", authLimiter, emailLimiter, h(async (req, res) => {
+    const email = cleanEmail(req.body?.email);
+    const codigo = String(req.body?.codigo || "").replace(/\D/g, "").slice(0, 6);
+    const MAL = "El código no es correcto o ya venció. Pide uno nuevo.";
+    const user = await repo.userByEmail(email);
+    const rec = user && (await repo.getReset(user.id));
+    if (!user || !rec || new Date(rec.expira_en) < new Date() || rec.intentos >= RESET_TRIES) fail(400, MAL);
+    const a = Buffer.from(hashCode(user.id, codigo)), b = Buffer.from(rec.codigo_hash);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) { await repo.bumpReset(user.id); fail(400, MAL); }
+    checkPassword(req.body?.password, email); // si la nueva no sirve, el código sigue vigente para volver a intentar
+    await repo.setPassword(user.id, await bcrypt.hash(req.body.password, 12));
+    await repo.deleteReset(user.id);
+    await repo.deleteSessionsOf(user.id); // cierra las sesiones abiertas: si alguien más tenía acceso, lo pierde
+    await track(user, "clave_restablecida");
+    await session(res, { ...user, bloqueado: user.bloqueado });
   }));
 
   app.post("/api/auth/google", authLimiter, h((req, res) => providerLogin("google", verifyGoogle, req, res)));
