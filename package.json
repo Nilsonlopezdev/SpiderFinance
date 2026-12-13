@@ -6,7 +6,8 @@
     "test": "node --test tests/js/*.test.js",
     "cap:sync": "npx cap sync",
     "android": "npx cap open android",
-    "ios": "npx cap open ios"
+    "ios": "npx cap open ios",
+    "icono": "npx @capacitor/assets generate --android --assetPath resources-icono"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.1",
