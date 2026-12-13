@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.0.0";
+const VERSION = "3.1.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -510,7 +510,6 @@ function viewAuth() {
   </form>
   ${ACC.googleClientId || isNative() ? `<div class="or"><span>o</span></div>
     ${isNative() ? `<button class="btn block sec2" data-act="google-native">${ico("google")} Continuar con Google</button>` : `<div id="gbtn" class="gbtn"></div>`}` : ""}
-  <div class="skin-pick"><small>Estilo</small>${skinTabs()}</div>
   <p class="legal">${reg ? "Al crear tu cuenta aceptas la" : "Consulta nuestra"} <a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a>.</p>
   </section>`;
 }
@@ -562,6 +561,27 @@ function showModal({ title, message, tip, extra }) {
 function closeModal() { const m = $("#modal"); if (m) m.remove(); }
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
 function authFail(message, status) { const h = authHelp(message, status); showModal({ title: h.t, message, tip: h.tip, extra: h.extra }); }
+
+/* Google dentro de la app instalada: usa el plugin nativo (Credential Manager de Android) y manda el ID token al servidor. */
+let googleReady = false;
+async function googleNative() {
+  const SL = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SocialLogin;
+  if (!SL || !ACC.googleClientId) { showModal({ title: "Google no está listo", message: "Esta versión de la app todavía no tiene Google configurado.", tip: "Entra con tu correo y contraseña. Si acabas de configurarlo, actualiza la app." }); return; }
+  let idToken = "";
+  try {
+    if (!googleReady) { await SL.initialize({ google: { webClientId: ACC.googleClientId } }); googleReady = true; }
+    const r = await SL.login({ provider: "google", options: {} });
+    idToken = r && r.result && r.result.idToken;
+    if (!idToken) throw new Error("sin token");
+  } catch (e) {
+    const msg = String((e && (e.message || e.code)) || e).toLowerCase();
+    if (msg.includes("cancel")) return; // la persona cerró la ventana de Google: no es un error
+    showModal({ title: "No pudimos entrar con Google", message: "Google no completó el inicio de sesión.",
+      tip: msg.includes("28444") || msg.includes("developer") ? "La app aún no está autorizada en Google (llave o paquete no coinciden). Entra con correo y contraseña mientras se corrige." : "Revisa tu conexión y que tengas una cuenta de Google en el teléfono, y vuelve a intentarlo." });
+    return;
+  }
+  authRun(() => ACC.google(idToken));
+}
 
 async function authRun(fn) {
   const keep = {}; ["a-name", "a-email", "r-code", "r-pass", "a-pass"].forEach(i => { const el = $("#" + i); if (el) keep[i] = el.value; });
@@ -762,7 +782,7 @@ document.addEventListener("click", async e => {
     case "auth-mode": st.authMode = b.dataset.mode; st.authNotice = ""; st.resetStep = 1; if (b.dataset.mode !== "olvide") st.resetEmail = ""; render(); break;
     case "reset-resend": sendResetCode(st.resetEmail); break;
     case "toggle-pass": { const p = $("#a-pass") || $("#r-pass"); p.type = p.type === "password" ? "text" : "password"; b.setAttribute("aria-label", p.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"); break; }
-    case "google-native": { const err = $("#a-err"); if (err) err.textContent = "Google en la app instalada aún no está configurado (ver README, sección Tiendas)."; break; }
+    case "google-native": googleNative(); break;
     case "month-prev": st.enter = true; st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;
     case "month-next": st.enter = true; st.month = nextM(st.month); st.form = null; st.confirm = null; render(); break;
     case "chip-concept": { $("#f-concept").value = b.dataset.val; pick(b); $("#f-concept").focus(); break; }

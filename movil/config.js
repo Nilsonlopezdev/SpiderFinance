@@ -5,5 +5,5 @@
 window.SF_CONFIG = {
   API_URL: "https://pc-nilson.tail06618d.ts.net",
   // ID de cliente OAuth "Aplicación web" de Google Cloud (termina en .apps.googleusercontent.com)
-  GOOGLE_CLIENT_ID: "",
+  GOOGLE_CLIENT_ID: "249142446267-blam31di5emjckgvikdo90cudjb5agdi.apps.googleusercontent.com",
 };
