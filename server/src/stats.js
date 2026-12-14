@@ -85,3 +85,32 @@ export function financeSummary(datos, now = new Date()) {
     moneda: (db.settings && db.settings.currency) || "$",
   };
 }
+
+/* ---------- Top del minijuego Trivia Friki ----------
+   Se cuenta lo que cada cuenta guardó en datos.game.t (aciertos acumulados por categoría). Es información que
+   reporta la app, así que sirve para un ranking amistoso, no para premios. */
+const bank = createRequire(import.meta.url)("../../movil/trivia/preguntas.js");
+export const GAME_OVERALL_TITLE = "Rey de la trivia";
+
+export function computeTop(rows, limit = 10) {
+  const per = {}, overall = [];
+  for (const r of rows) {
+    const t = r.datos && r.datos.game && r.datos.game.t;
+    if (!t || typeof t !== "object") continue;
+    let sumOk = 0, sumN = 0;
+    for (const cat of Object.keys(bank)) {
+      const v = t[cat]; if (!v || typeof v !== "object") continue;
+      const n = Math.min(5000, Math.max(0, Math.floor(+v.n) || 0)), ok = Math.min(n, Math.max(0, Math.floor(+v.ok) || 0));
+      if (!ok) continue;
+      (per[cat] = per[cat] || []).push({ id: Number(r.id), nombre: r.nombre || r.email.split("@")[0], ok, n });
+      sumOk += ok; sumN += n;
+    }
+    if (sumOk) overall.push({ id: Number(r.id), nombre: r.nombre || r.email.split("@")[0], ok: sumOk, n: sumN });
+  }
+  const rank = a => a.sort((x, y) => y.ok - x.ok || y.ok / y.n - x.ok / x.n || x.id - y.id).slice(0, limit).map(x => ({ ...x, pct: Math.round(100 * x.ok / x.n) }));
+  return {
+    general: { titulo: GAME_OVERALL_TITLE, top: rank(overall) },
+    categorias: Object.keys(bank).map(cat => ({ cat, nombre: bank[cat].name, titulo: bank[cat].title, top: rank(per[cat] || []) })),
+    jugadores: overall.length,
+  };
+}

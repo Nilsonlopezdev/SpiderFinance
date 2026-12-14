@@ -77,7 +77,7 @@
   }
 
   /* ---------- estructura ---------- */
-  const VIEWS = [["resumen", "Resumen"], ["usuarios", "Usuarios"], ["buzon", "Buzón"], ["avisos", "Avisos"], ["correo", "Correo"], ["plantillas", "Plantillas"], ["servidor", "Servidor"]];
+  const VIEWS = [["resumen", "Resumen"], ["usuarios", "Usuarios"], ["buzon", "Buzón"], ["avisos", "Avisos"], ["correo", "Correo"], ["plantillas", "Plantillas"], ["top", "Top"], ["servidor", "Servidor"]];
   let view = "resumen", stats = null, live = [], es = null, statsTimer = null;
 
   function shell() {
@@ -97,7 +97,7 @@
     view = v; clearInterval(srvTimer);
     const navKey = v === "usuario" ? "usuarios" : v;
     app.querySelectorAll("[data-view]").forEach(b => { if (b.dataset.view === navKey) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
-    ({ resumen: viewResumen, usuarios: viewUsuarios, avisos: viewAvisos, correo: viewCorreo, usuario: viewUsuario, buzon: viewBuzon, plantillas: viewPlantillas, servidor: viewServidor })[v](arg);
+    ({ resumen: viewResumen, usuarios: viewUsuarios, avisos: viewAvisos, correo: viewCorreo, usuario: viewUsuario, buzon: viewBuzon, plantillas: viewPlantillas, top: viewTop, servidor: viewServidor })[v](arg);
   }
 
   /* ---------- gráficas ---------- */
@@ -445,6 +445,20 @@
   /* ---------- estado del servidor ---------- */
   const dur = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
   let srvTimer = null;
+  async function viewTop() {
+    $("#main").innerHTML = `<div class="head"><div><h1>Top del minijuego</h1><p class="sub" id="t-sub">Cargando…</p></div></div><div id="t-box"></div>`;
+    try {
+      const r = await api("/api/admin/top");
+      $("#t-sub").textContent = r.jugadores ? `${num(r.jugadores)} ${r.jugadores === 1 ? "jugador" : "jugadores"} con aciertos. Se ordena por respuestas correctas; lo reporta la app.` : "Todavía nadie ha acertado preguntas.";
+      const medal = i => ["🥇", "🥈", "🥉"][i] || `${i + 1}.`;
+      const card = (titulo, sub, top) => `<section class="card"><h3>${esc(titulo)}</h3><p class="sub">${esc(sub)}</p>${top.length
+        ? `<table><thead><tr><th></th><th>Jugador</th><th class="num">Aciertos</th><th class="num">Precisión</th></tr></thead><tbody>${top.map((x, i) => `<tr data-id="${x.id}" tabindex="0"><td>${medal(i)}</td><td><b>${esc(x.nombre)}</b>${i === 0 ? ` <span class="pill green">${esc(titulo)}</span>` : ""}</td><td class="num">${num(x.ok)}</td><td class="num">${x.pct}%</td></tr>`).join("")}</tbody></table>`
+        : `<p class="empty">Sin jugadores todavía.</p>`}</section>`;
+      $("#t-box").innerHTML = `<div class="grid2">${card(r.general.titulo, "General (todas las categorías)", r.general.top)}${r.categorias.map(c => card(c.titulo, c.nombre, c.top)).join("")}</div>`;
+      $("#t-box").querySelectorAll("tr[data-id]").forEach(tr => { const open = () => go("usuario", Number(tr.dataset.id)); tr.addEventListener("click", open); tr.addEventListener("keydown", e => { if (e.key === "Enter") open(); }); });
+    } catch (e) { $("#t-sub").textContent = e.message; }
+  }
+
   async function viewServidor() {
     clearInterval(srvTimer);
     const draw = async () => {

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import os from "node:os";
 import fs from "node:fs";
 import { renderTemplate } from "./plantillas.js";
-import { computeStats, financeSummary } from "./stats.js";
+import { computeStats, financeSummary, computeTop } from "./stats.js";
 
 const DAY = 864e5;
 
@@ -28,6 +28,10 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     const despues = Math.max(0, Number(req.query.despues) || 0);
     const rows = await repo.recentEvents(despues, despues ? 100 : 25);
     res.json({ eventos: rows.map(e => ({ ...e, id: Number(e.id), usuario_id: e.usuario_id && Number(e.usuario_id), nombre: e.nombre || "", email: e.email || "" })) });
+  }));
+
+  app.get("/api/admin/top", requireAdmin, h(async (_req, res) => {
+    res.json(computeTop(await repo.gameRows()));
   }));
 
   /* Compatibilidad con la ruta anterior. */

@@ -22,7 +22,7 @@
   const isoDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
   /* ---------- documento de datos ---------- */
-  const blank = () => ({ seq: 1, rec: { income: [], obligation: [] }, one: { income: [], obligation: [] }, goals: [], settings: { ...DEFAULTS } });
+  const blank = () => ({ seq: 1, rec: { income: [], obligation: [] }, one: { income: [], obligation: [] }, goals: [], settings: { ...DEFAULTS }, game: { r: {}, t: {}, best: 0, played: 0 } });
 
   /** Completa un documento leído de almacenamiento o del servidor con lo que le falte. */
   function normalize(d) {
@@ -34,6 +34,7 @@
       one: { income: (d.one && d.one.income) || [], obligation: (d.one && d.one.obligation) || [] },
       goals: (d.goals || []).map(g => ({ ...g, rules: Array.isArray(g.rules) ? g.rules : [], log: Array.isArray(g.log) ? g.log : [] })),
       settings: { ...DEFAULTS, ...(d.settings || {}) },
+      game: d.game && typeof d.game === "object" && !Array.isArray(d.game) ? d.game : b.game, // el minijuego lo ordena trivia/motor.js
     };
   }
 

@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.1.0";
+const VERSION = "3.2.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -455,10 +455,8 @@ function viewSugerencias() {
 }
 
 function viewJuego() {
-  return `<section class="page">${backBtn()}${secTitle("Mini juego", "Un pequeño reto para poner a prueba tu criterio financiero.", "seccion_juego")}
-  <div class="card flat"><h3>Reto rápido</h3><p style="margin:0 0 10px">Si recibes $1.000.000 y tus obligaciones son $750.000, ¿cuánto te queda?</p>
-    <input class="field" id="q-ans" placeholder="Tu respuesta en pesos" inputmode="decimal" autocomplete="off"><div class="err" id="q-msg" style="font-weight:700"></div>
-    <button class="btn block" data-act="quiz">Comprobar</button></div></section>`;
+  db.game = window.SFTrivia.normalize(db.game);
+  return `<section class="page">${window.SFGame.view({ game: () => db.game, save, rerender: keep => rerender(keep !== false), toast, back: backBtn })}</section>`;
 }
 
 /* ---------- cuenta: iniciar sesión / crear cuenta ---------- */
@@ -777,6 +775,7 @@ document.addEventListener("submit", e => {
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const a = b.dataset.act, kind = b.dataset.kind, id = Number(b.dataset.id);
+  if (a.startsWith("tf-")) { window.SFGame.act(a, b); return; }
   switch (a) {
     case "go": setHash(b.dataset.to); break;
     case "auth-mode": st.authMode = b.dataset.mode; st.authNotice = ""; st.resetStep = 1; if (b.dataset.mode !== "olvide") st.resetEmail = ""; render(); break;
@@ -846,9 +845,6 @@ document.addEventListener("click", async e => {
     case "aviso-cerrar": {
       const closed = ls.get(CLOSED_KEY) || []; closed.push(id); ls.set(CLOSED_KEY, closed.slice(-100));
       avisos = avisos.filter(a => a.id !== id); paintNotices(); break; }
-    case "quiz": {
-      const ok = parseAmount($("#q-ans").value) === 250000, m = $("#q-msg");
-      m.style.color = ok ? C.green : C.red; m.textContent = ok ? "¡Correcto! Te quedan $250.000." : "Inténtalo de nuevo."; break; }
     case "skin": setSkin(b.dataset.val === "moderno" ? "moderno" : "clasico"); rerender(); break;
     case "theme": setTheme(b.dataset.val === "light" ? "light" : "dark"); rerender(); break;
     case "reset": st.confirm = { type: "reset" }; rerender(); break;

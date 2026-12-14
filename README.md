@@ -65,7 +65,8 @@ La API escucha solo en `127.0.0.1`. Para publicarla usa **Cloudflare Tunnel** ha
   En `/opt/spiderfinance/server/.env`: `SMTP_URL=smtps://TU_CORREO%40gmail.com:CONTRASENA_APP@smtp.gmail.com:465` y `MAIL_FROM="SpiderFinance <TU_CORREO@gmail.com>"`.
   Reinicia con `sudo systemctl restart spiderfinance-api`. Sin esto el panel no puede enviar correos.
 - **Copias:** pasos en el encabezado de `server/deploy/backup.sh` (carpeta `/var/backups/spiderfinance`, o `BACKUP_DIR`).
-- **Panel:** Resumen, Usuarios (filtros), Correo (uno, varios o todos, con plantillas), Plantillas, Buzón de sugerencias y Servidor.
+- **Panel:** Resumen, Usuarios (filtros), Correo (uno, varios o todos, con plantillas), Plantillas, Buzón de sugerencias, Top del minijuego y Servidor.
+- **Minijuego Trivia Friki:** 6 categorías (Spider-Verse, Anime, Gamer, Memes, Motor, Cine y series) × 3 niveles (Facilito, Le sabes, Profesional). Las preguntas no se repiten por usuario; el avance se guarda en la cuenta. Banco en `movil/trivia/preguntas.js` (fila: pregunta, correcta, 3 malas, dato). El panel muestra el Top por categoría ("El más otaku", "El más friki"…).
 
 ### Google
 

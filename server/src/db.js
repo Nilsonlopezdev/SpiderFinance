@@ -139,6 +139,7 @@ export function createRepo(pool) {
     setSugerenciaEstado: (id, estado) => one("UPDATE sugerencias SET estado = $2 WHERE id = $1 RETURNING id, estado", [id, estado]),
     deleteSugerencia: id => pool.query("DELETE FROM sugerencias WHERE id = $1", [id]),
 
+    gameRows: () => pool.query("SELECT u.id, u.nombre, u.email, d.datos FROM usuarios u JOIN datos_financieros d ON d.usuario_id = u.id WHERE NOT u.bloqueado").then(r => r.rows),
     allUsersBasic: () => pool.query("SELECT id, email, nombre, creado_en, bloqueado, google_sub IS NOT NULL AS google, apple_sub IS NOT NULL AS apple FROM usuarios").then(r => r.rows),
     setBlocked: (id, bloqueado) => one("UPDATE usuarios SET bloqueado = $2 WHERE id = $1 RETURNING *", [id, bloqueado]),
     sessionsCount: async id => Number((await one("SELECT count(*) AS n FROM sesiones WHERE usuario_id = $1 AND expira_en > now()", [id])).n),
