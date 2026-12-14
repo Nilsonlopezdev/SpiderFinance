@@ -84,3 +84,38 @@ CREATE TABLE IF NOT EXISTS recuperaciones (
   intentos     INT NOT NULL DEFAULT 0,
   creado_en    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Trivia Friki: preguntas que ya vio cada usuario (una fila por pregunta; nunca se le vuelve a dar).
+CREATE TABLE IF NOT EXISTS trivia_vistas (
+  usuario_id   BIGINT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  pregunta_id  TEXT NOT NULL,
+  cat          TEXT NOT NULL,
+  lvl          TEXT NOT NULL,
+  acierto      BOOLEAN NOT NULL,
+  creado_en    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (usuario_id, pregunta_id)
+);
+-- Aciertos acumulados por categoría (alimentan el Top; no se borran al reiniciar un nivel).
+CREATE TABLE IF NOT EXISTS trivia_totales (
+  usuario_id  BIGINT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  cat         TEXT NOT NULL,
+  ok          INTEGER NOT NULL DEFAULT 0,
+  n           INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (usuario_id, cat)
+);
+
+-- Banco de preguntas de la trivia (se administra desde el panel; la primera vez se llena con el banco incluido en la app).
+CREATE TABLE IF NOT EXISTS trivia_preguntas (
+  id        TEXT PRIMARY KEY,
+  cat       TEXT NOT NULL,
+  lvl       TEXT NOT NULL,
+  q         TEXT NOT NULL,
+  correcta  TEXT NOT NULL,
+  m1        TEXT NOT NULL,
+  m2        TEXT NOT NULL,
+  m3        TEXT NOT NULL,
+  dato      TEXT NOT NULL DEFAULT '',
+  activa    BOOLEAN NOT NULL DEFAULT true,
+  rev       BIGINT NOT NULL,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);

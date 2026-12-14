@@ -85,3 +85,25 @@ export function financeSummary(datos, now = new Date()) {
     moneda: (db.settings && db.settings.currency) || "$",
   };
 }
+
+/* ---------- Top del minijuego Trivia Friki ----------
+   Se calcula con los aciertos que el servidor registró en trivia_totales (cada respuesta se guarda en el servidor). */
+const bank = createRequire(import.meta.url)("../../movil/trivia/preguntas.js");
+export const GAME_OVERALL_TITLE = "Rey de la trivia";
+
+export function computeTop(rows, limit = 10) {
+  const per = {}, all = new Map();
+  for (const r of rows) {
+    if (!bank[r.cat] || !(r.ok > 0)) continue;
+    const nombre = r.nombre || r.email.split("@")[0], id = Number(r.id), ok = Number(r.ok), n = Math.max(ok, Number(r.n));
+    (per[r.cat] = per[r.cat] || []).push({ id, nombre, ok, n });
+    const t = all.get(id) || { id, nombre, ok: 0, n: 0 };
+    t.ok += ok; t.n += n; all.set(id, t);
+  }
+  const rank = a => a.sort((x, y) => y.ok - x.ok || y.ok / y.n - x.ok / x.n || x.id - y.id).slice(0, limit).map(x => ({ ...x, pct: Math.round(100 * x.ok / x.n) }));
+  return {
+    general: { titulo: GAME_OVERALL_TITLE, top: rank([...all.values()]) },
+    categorias: Object.keys(bank).map(cat => ({ cat, nombre: bank[cat].name, titulo: bank[cat].title, top: rank(per[cat] || []) })),
+    jugadores: all.size,
+  };
+}

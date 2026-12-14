@@ -1,8 +1,9 @@
 /* Servicio para usar SpiderFinance sin conexión. Sube VERSION al publicar cambios. */
-const VERSION = "sf-3.1.0";
+const VERSION = "sf-3.2.0";
 const SHELL = [
-  "./", "index.html", "style.css", "config.js", "tema.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
+  "./", "index.html", "style.css", "trivia.css", "trivia.js", "trivia/preguntas.js", "trivia/motor.js", "config.js", "tema.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
   "fonts/plus-jakarta-sans-latin-600-normal.woff2", "fonts/plus-jakarta-sans-latin-700-normal.woff2", "fonts/plus-jakarta-sans-latin-800-normal.woff2",
+  "fonts/bangers-latin-400-normal.woff2", "fonts/rubik-latin-500-normal.woff2", "fonts/rubik-latin-700-normal.woff2", "fonts/rubik-latin-800-normal.woff2",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png", "assets/logo.png",
   ...["estado_al_ras", "estado_falta_dinero", "estado_sobra_dinero", "estado_sin_datos", "racha_al_ras", "racha_falta_dinero", "racha_sobra_dinero",
       "seccion_ajustes", "seccion_historial", "seccion_ingresos", "seccion_juego", "seccion_objetivos", "seccion_obligaciones", "seccion_proyeccion"]

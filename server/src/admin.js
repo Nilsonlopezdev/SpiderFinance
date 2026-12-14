@@ -3,11 +3,11 @@ import crypto from "node:crypto";
 import os from "node:os";
 import fs from "node:fs";
 import { renderTemplate } from "./plantillas.js";
-import { computeStats, financeSummary } from "./stats.js";
+import { computeStats, financeSummary, computeTop } from "./stats.js";
 
 const DAY = 864e5;
 
-export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser }) {
+export function mountAdmin(app, { trivia, repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser }) {
   const isAdmin = u => config.adminEmails.includes(u.email);
   const requireAdmin = [requireAuth, (req, _res, next) => (isAdmin(req.user) ? next() : next(Object.assign(new Error(), { status: 403 })))];
   const idParam = req => { const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) fail(400, "Id inválido."); return id; };
@@ -28,6 +28,28 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
     const despues = Math.max(0, Number(req.query.despues) || 0);
     const rows = await repo.recentEvents(despues, despues ? 100 : 25);
     res.json({ eventos: rows.map(e => ({ ...e, id: Number(e.id), usuario_id: e.usuario_id && Number(e.usuario_id), nombre: e.nombre || "", email: e.email || "" })) });
+  }));
+
+  app.get("/api/admin/top", requireAdmin, h(async (_req, res) => {
+    res.json(computeTop(await repo.triviaTotales()));
+  }));
+
+  /* ---------- banco de preguntas de la trivia ---------- */
+  app.get("/api/admin/preguntas", requireAdmin, h(async (req, res) => {
+    const { cat, lvl, q, pagina } = req.query;
+    res.json(await trivia.listar({ cat: String(cat || ""), lvl: String(lvl || ""), q: String(q || ""), pagina }));
+  }));
+  app.post("/api/admin/preguntas", requireAdmin, h(async (req, res) => {
+    const lista = Array.isArray(req.body && req.body.preguntas) ? req.body.preguntas : fail(400, "Faltan las preguntas.");
+    const r = await trivia.agregar(lista);
+    await audit(req, "preguntas", `+${r.agregadas}`);
+    res.json(r);
+  }));
+  app.patch("/api/admin/preguntas/:id", requireAdmin, h(async (req, res) => {
+    const id = String(req.params.id).slice(0, 20);
+    if (!(await trivia.cambiar(id, req.body || {}))) fail(404, "Esa pregunta no existe.");
+    await audit(req, "pregunta", id);
+    res.json({ ok: true });
   }));
 
   /* Compatibilidad con la ruta anterior. */

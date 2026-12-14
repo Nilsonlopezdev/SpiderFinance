@@ -77,7 +77,7 @@
   }
 
   /* ---------- estructura ---------- */
-  const VIEWS = [["resumen", "Resumen"], ["usuarios", "Usuarios"], ["buzon", "Buzón"], ["avisos", "Avisos"], ["correo", "Correo"], ["plantillas", "Plantillas"], ["servidor", "Servidor"]];
+  const VIEWS = [["resumen", "Resumen"], ["usuarios", "Usuarios"], ["buzon", "Buzón"], ["avisos", "Avisos"], ["correo", "Correo"], ["plantillas", "Plantillas"], ["top", "Top"], ["preguntas", "Preguntas"], ["servidor", "Servidor"]];
   let view = "resumen", stats = null, live = [], es = null, statsTimer = null;
 
   function shell() {
@@ -97,7 +97,7 @@
     view = v; clearInterval(srvTimer);
     const navKey = v === "usuario" ? "usuarios" : v;
     app.querySelectorAll("[data-view]").forEach(b => { if (b.dataset.view === navKey) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
-    ({ resumen: viewResumen, usuarios: viewUsuarios, avisos: viewAvisos, correo: viewCorreo, usuario: viewUsuario, buzon: viewBuzon, plantillas: viewPlantillas, servidor: viewServidor })[v](arg);
+    ({ resumen: viewResumen, usuarios: viewUsuarios, avisos: viewAvisos, correo: viewCorreo, usuario: viewUsuario, buzon: viewBuzon, plantillas: viewPlantillas, top: viewTop, preguntas: viewPreguntas, servidor: viewServidor })[v](arg);
   }
 
   /* ---------- gráficas ---------- */
@@ -445,6 +445,96 @@
   /* ---------- estado del servidor ---------- */
   const dur = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
   let srvTimer = null;
+  /* ---------- banco de preguntas de la trivia ---------- */
+  const QCATS = [["spidey", "Spider-Verse"], ["anime", "Anime"], ["games", "Gamer"], ["memes", "Memes"], ["autos", "Motor"], ["mix", "Cine y series"]];
+  const QLVLS = [["f", "Facilito"], ["m", "Le sabes"], ["p", "Profesional"]];
+  const qcat = c => (QCATS.find(x => x[0] === c) || [0, c])[1], qlvl = l => (QLVLS.find(x => x[0] === l) || [0, l])[1];
+  let qf = { cat: "all", lvl: "all", q: "", pagina: 1 };
+  async function viewPreguntas() {
+    const opt = (list, v) => list.map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("");
+    $("#main").innerHTML = `<div class="head"><div><h1>Preguntas de la trivia</h1><p class="sub" id="q-sub">Cargando…</p></div></div>
+      <section class="card"><h3>Preguntas activas por categoría y nivel</h3><div class="table-wrap"><table style="min-width:0"><thead><tr><th>Categoría</th>${QLVLS.map(l => `<th class="num">${l[1]}</th>`).join("")}</tr></thead><tbody id="q-conteo"></tbody></table></div></section>
+      <section class="card" style="margin-top:14px"><h3>Cargar preguntas</h3>
+        <p class="sub">Una por línea, separadas por <b>|</b>: <code>categoría|nivel|pregunta|correcta|incorrecta 1|incorrecta 2|incorrecta 3|dato curioso (opcional)</code><br>
+        Categorías: spidey, anime, games, memes, autos, mix · Niveles: f (facilito), m (le sabes), p (profesional). También acepta una lista JSON.</p>
+        <textarea class="field" id="q-bulk" style="min-height:150px" placeholder="memes|f|¿Qué perro es el meme de Dogecoin?|Doge|Cheems|Hachiko|Marley|Se llama Kabosu"></textarea>
+        <div class="row" style="margin-top:10px"><button class="btn" id="q-send">Cargar</button><span class="note" id="q-res"></span></div><div id="q-skip" class="note"></div></section>
+      <section class="card" style="margin-top:14px"><h3>Banco</h3>
+        <div class="toolbar"><select class="field" id="q-cat" style="flex:0 0 auto"><option value="all">Todas las categorías</option>${opt(QCATS, qf.cat)}</select>
+        <select class="field" id="q-lvl" style="flex:0 0 auto"><option value="all">Todos los niveles</option>${opt(QLVLS, qf.lvl)}</select>
+        <input class="field" id="q-q" type="search" placeholder="Buscar en preguntas y respuestas" value="${esc(qf.q)}"></div>
+        <div class="table-wrap"><table style="min-width:0"><thead><tr><th>Pregunta</th><th>Correcta</th><th>Cat.</th><th>Nivel</th><th></th></tr></thead><tbody id="q-rows"></tbody></table></div>
+        <div class="pager"><span id="q-page"></span><span><button class="btn sec" id="q-prev">Anterior</button> <button class="btn sec" id="q-next">Siguiente</button></span></div></section>`;
+    let t;
+    $("#q-cat").addEventListener("change", e => { qf.cat = e.target.value; qf.pagina = 1; loadPreguntas(); });
+    $("#q-lvl").addEventListener("change", e => { qf.lvl = e.target.value; qf.pagina = 1; loadPreguntas(); });
+    $("#q-q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { qf.q = e.target.value.trim(); qf.pagina = 1; loadPreguntas(); }, 250); });
+    $("#q-prev").addEventListener("click", () => { if (qf.pagina > 1) { qf.pagina--; loadPreguntas(); } });
+    $("#q-next").addEventListener("click", () => { qf.pagina++; loadPreguntas(); });
+    $("#q-send").addEventListener("click", sendPreguntas);
+    $("#q-rows").addEventListener("click", async e => {
+      const b = e.target.closest("[data-qid]"); if (!b) return;
+      try { await api(`/api/admin/preguntas/${encodeURIComponent(b.dataset.qid)}`, { method: "PATCH", body: { activa: b.dataset.on === "1" } }); loadPreguntas(); }
+      catch (err) { toast(err.message); }
+    });
+    loadPreguntas();
+  }
+  function parseBulk(text) {
+    const t = text.trim();
+    if (t.startsWith("[")) { try { return JSON.parse(t); } catch (e) { throw new Error("La lista JSON no es válida."); } }
+    return t.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("#")).map(l => {
+      const p = l.split("|").map(x => x.trim());
+      return { cat: p[0], lvl: p[1], q: p[2], ok: p[3], bad: [p[4], p[5], p[6]], fact: p[7] || "" };
+    });
+  }
+  async function sendPreguntas() {
+    const btn = $("#q-send"); let lista;
+    try { lista = parseBulk($("#q-bulk").value); } catch (e) { $("#q-res").textContent = e.message; return; }
+    if (!lista.length) { $("#q-res").textContent = "Pega al menos una pregunta."; return; }
+    btn.disabled = true;
+    try {
+      const out = [];
+      let agregadas = 0;
+      for (let i = 0; i < lista.length; i += 500) {
+        const r = await api("/api/admin/preguntas", { method: "POST", body: { preguntas: lista.slice(i, i + 500) } });
+        agregadas += r.agregadas; out.push(...r.saltadas);
+      }
+      $("#q-res").textContent = `Agregadas ${num(agregadas)} · saltadas ${num(out.length)}`;
+      $("#q-skip").innerHTML = out.slice(0, 30).map(s => `• ${esc(s.q)} <b>(${esc(s.motivo)})</b>`).join("<br>") + (out.length > 30 ? `<br>… y ${out.length - 30} más` : "");
+      if (!out.length) $("#q-bulk").value = "";
+      toast(`Se agregaron ${agregadas} preguntas.`); loadPreguntas();
+    } catch (e) { $("#q-res").textContent = e.message; }
+    btn.disabled = false;
+  }
+  async function loadPreguntas() {
+    try {
+      const r = await api(`/api/admin/preguntas?cat=${qf.cat}&lvl=${qf.lvl}&q=${encodeURIComponent(qf.q)}&pagina=${qf.pagina}`);
+      const pages = Math.max(1, Math.ceil(r.total / r.porPagina));
+      if (qf.pagina > pages) { qf.pagina = pages; return loadPreguntas(); }
+      let total = 0;
+      $("#q-conteo").innerHTML = QCATS.map(([c, n]) => { const x = r.conteo[c] || { f: 0, m: 0, p: 0 }; total += x.f + x.m + x.p; return `<tr><td><b>${n}</b></td>${["f", "m", "p"].map(l => `<td class="num">${num(x[l])}</td>`).join("")}</tr>`; }).join("");
+      $("#q-sub").textContent = `${num(total)} preguntas activas. Si desactivas una, los usuarios que ya la vieron no pierden su avance.`;
+      $("#q-page").textContent = `${num(r.total)} resultados · página ${r.pagina} de ${pages}`;
+      $("#q-prev").disabled = r.pagina <= 1; $("#q-next").disabled = r.pagina >= pages;
+      $("#q-rows").innerHTML = r.preguntas.length ? r.preguntas.map(p => `<tr${p.activa ? "" : ' style="opacity:.5"'}><td>${esc(p.q)}<div class="note">${p.bad.map(esc).join(" · ")}</div></td><td>${esc(p.ok)}</td><td>${qcat(p.cat)}</td><td>${qlvl(p.lvl)}</td>
+        <td><button class="btn sec" data-qid="${esc(p.id)}" data-on="${p.activa ? 0 : 1}">${p.activa ? "Desactivar" : "Activar"}</button></td></tr>`).join("") : `<tr><td colspan="5" class="empty">No hay preguntas con ese filtro.</td></tr>`;
+    } catch (e) { $("#q-sub").textContent = e.message; }
+  }
+
+  async function viewTop() {
+    $("#main").innerHTML = `<div class="head"><div><h1>Top del minijuego</h1><p class="sub" id="t-sub">Cargando…</p></div></div><div id="t-box"></div>`;
+    try {
+      const r = await api("/api/admin/top");
+      $("#t-sub").textContent = r.jugadores ? `${num(r.jugadores)} ${r.jugadores === 1 ? "jugador" : "jugadores"} con aciertos. Se ordena por respuestas correctas; lo reporta la app.` : "Todavía nadie ha acertado preguntas.";
+      const medal = i => ["🥇", "🥈", "🥉"][i] || `${i + 1}.`;
+      const card = (titulo, sub, top) => `<section class="card"><h3>${esc(titulo)}</h3><p class="sub">${esc(sub)}</p>${top.length
+        ? `<table><thead><tr><th></th><th>Jugador</th><th class="num">Aciertos</th><th class="num">Precisión</th></tr></thead><tbody>${top.map((x, i) => `<tr data-id="${x.id}" tabindex="0"><td>${medal(i)}</td><td><b>${esc(x.nombre)}</b>${i === 0 ? ` <span class="pill green">${esc(titulo)}</span>` : ""}</td><td class="num">${num(x.ok)}</td><td class="num">${x.pct}%</td></tr>`).join("")}</tbody></table>`
+        : `<p class="empty">Sin jugadores todavía.</p>`}</section>`;
+      $("#t-box").innerHTML = `<div class="grid2">${card(r.general.titulo, "General (todas las categorías)", r.general.top)}${r.categorias.map(c => card(c.titulo, c.nombre, c.top)).join("")}</div>`;
+      $("#t-box").querySelectorAll("tr[data-id]").forEach(tr => { const open = () => go("usuario", Number(tr.dataset.id)); tr.addEventListener("click", open); tr.addEventListener("keydown", e => { if (e.key === "Enter") open(); }); });
+    } catch (e) { $("#t-sub").textContent = e.message; }
+  }
+
   async function viewServidor() {
     clearInterval(srvTimer);
     const draw = async () => {

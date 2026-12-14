@@ -11,6 +11,7 @@ import { createTokens, sha256 } from "./tokens.js";
 import { describeChanges } from "./cambios.js";
 import { renderTemplate } from "./plantillas.js";
 import { mountAdmin } from "./admin.js";
+import { mountTrivia } from "./trivia.js";
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 // Hash de relleno: si el correo no existe igual comparamos, para que la respuesta tarde lo mismo.
@@ -331,7 +332,8 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   }));
 
   /* ---------- administrador ---------- */
-  mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser });
+  const trivia = mountTrivia(app, { repo, requireAuth, h, fail });
+  mountAdmin(app, { trivia, repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser });
   app.use("/admin", express.static(fileURLToPath(new URL("../admin/", import.meta.url)), { index: "index.html", maxAge: "1h" }));
 
   /* ---------- errores ---------- */
