@@ -139,7 +139,30 @@ export function createRepo(pool) {
     setSugerenciaEstado: (id, estado) => one("UPDATE sugerencias SET estado = $2 WHERE id = $1 RETURNING id, estado", [id, estado]),
     deleteSugerencia: id => pool.query("DELETE FROM sugerencias WHERE id = $1", [id]),
 
-    gameRows: () => pool.query("SELECT u.id, u.nombre, u.email, d.datos FROM usuarios u JOIN datos_financieros d ON d.usuario_id = u.id WHERE NOT u.bloqueado").then(r => r.rows),
+    /* ---------- Trivia Friki ---------- */
+    triviaVistas: (uid, cat, lvl) => pool.query(
+      "SELECT pregunta_id, cat, lvl, acierto FROM trivia_vistas WHERE usuario_id = $1 AND ($2::text IS NULL OR cat = $2) AND ($3::text IS NULL OR lvl = $3)",
+      [uid, cat || null, lvl || null]).then(r => r.rows),
+    /** Marca preguntas como vistas. Las que ya estaban se ignoran (no suman dos veces). Devuelve cuántas eran nuevas. */
+    async triviaMarcar(uid, items) {
+      let nuevas = 0;
+      for (const it of items) {
+        const dup = await one("SELECT 1 AS x FROM trivia_vistas WHERE usuario_id = $1 AND pregunta_id = $2", [uid, it.id]);
+        if (dup) continue;
+        await pool.query("INSERT INTO trivia_vistas (usuario_id, pregunta_id, cat, lvl, acierto) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING", [uid, it.id, it.cat, it.lvl, !!it.ok]);
+        const t = await one("SELECT 1 AS x FROM trivia_totales WHERE usuario_id = $1 AND cat = $2", [uid, it.cat]);
+        if (t) await pool.query("UPDATE trivia_totales SET ok = ok + $3, n = n + 1 WHERE usuario_id = $1 AND cat = $2", [uid, it.cat, it.ok ? 1 : 0]);
+        else await pool.query("INSERT INTO trivia_totales (usuario_id, cat, ok, n) VALUES ($1, $2, $3, 1)", [uid, it.cat, it.ok ? 1 : 0]);
+        nuevas++;
+      }
+      return nuevas;
+    },
+    triviaReiniciar: (uid, cat, lvl) => pool.query(
+      "DELETE FROM trivia_vistas WHERE usuario_id = $1 AND ($2::text IS NULL OR cat = $2) AND ($3::text IS NULL OR lvl = $3)",
+      [uid, cat || null, lvl || null]),
+    triviaTotalesDe: uid => pool.query("SELECT cat, ok, n FROM trivia_totales WHERE usuario_id = $1", [uid]).then(r => r.rows),
+    triviaTotales: () => pool.query(
+      "SELECT t.cat, t.ok, t.n, u.id, u.nombre, u.email FROM trivia_totales t JOIN usuarios u ON u.id = t.usuario_id WHERE NOT u.bloqueado AND t.ok > 0").then(r => r.rows),
     allUsersBasic: () => pool.query("SELECT id, email, nombre, creado_en, bloqueado, google_sub IS NOT NULL AS google, apple_sub IS NOT NULL AS apple FROM usuarios").then(r => r.rows),
     setBlocked: (id, bloqueado) => one("UPDATE usuarios SET bloqueado = $2 WHERE id = $1 RETURNING *", [id, bloqueado]),
     sessionsCount: async id => Number((await one("SELECT count(*) AS n FROM sesiones WHERE usuario_id = $1 AND expira_en > now()", [id])).n),

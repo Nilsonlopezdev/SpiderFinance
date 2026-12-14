@@ -11,12 +11,13 @@ import { createTokens, sha256 } from "./tokens.js";
 import { describeChanges } from "./cambios.js";
 import { renderTemplate } from "./plantillas.js";
 import { mountAdmin } from "./admin.js";
+import { mountTrivia } from "./trivia.js";
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 // Hash de relleno: si el correo no existe igual comparamos, para que la respuesta tarde lo mismo.
 const DUMMY_HASH = bcrypt.hashSync("contraseña-de-relleno", 10);
 const MAX_DATA_BYTES = 900_000;
-const MAX_DEPTH = 8, MAX_NODES = 150_000;
+const MAX_DEPTH = 8, MAX_NODES = 40_000;
 // Quita caracteres de control y marcas < > (el texto se muestra escapado, pero así tampoco se guarda basura).
 const CONTROL_RE = /[\u0000-\u001f\u007f<>]/g;
 export const cleanText = (v, max) => (typeof v === "string" ? v.replace(CONTROL_RE, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -85,7 +86,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     allowedHeaders: ["Content-Type", "Authorization"],
     maxAge: 86400,
   }));
-  app.use(express.json({ limit: "4mb" }));
+  app.use(express.json({ limit: "1mb" }));
   // Las respuestas de la API (datos financieros, cuentas) nunca deben quedar guardadas en cachés ni proxies.
   app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   app.use("/api", rateLimit({
@@ -331,6 +332,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   }));
 
   /* ---------- administrador ---------- */
+  mountTrivia(app, { repo, requireAuth, h, fail });
   mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser });
   app.use("/admin", express.static(fileURLToPath(new URL("../admin/", import.meta.url)), { index: "index.html", maxAge: "1h" }));
 

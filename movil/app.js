@@ -456,7 +456,7 @@ function viewSugerencias() {
 
 function viewJuego() {
   db.game = window.SFTrivia.normalize(db.game);
-  return `<section class="page">${window.SFGame.view({ game: () => db.game, save, rerender: keep => rerender(keep !== false), toast, back: backBtn })}</section>`;
+  return `<section class="page">${window.SFGame.view({ game: () => db.game, api: ACC.enabled && ACC.user ? ACC : null, save, rerender: keep => rerender(keep !== false), toast, back: backBtn })}</section>`;
 }
 
 /* ---------- cuenta: iniciar sesión / crear cuenta ---------- */

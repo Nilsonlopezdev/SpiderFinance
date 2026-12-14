@@ -74,10 +74,13 @@
   // Elige hasta n preguntas sin responder, con opciones barajadas
   function pick(all, game, cat, lvl, n, rnd) {
     const pool = all.filter((q) => inScope(q, cat, lvl) && game.r[q.id] === undefined);
-    return shuffle(pool, rnd).slice(0, n || ROUND).map((q) => {
-      const opts = shuffle([q.ok, ...q.bad], rnd);
-      return { ...q, opts, right: opts.indexOf(q.ok) };
-    });
+    return shuffle(pool, rnd).slice(0, n || ROUND).map((q) => shape(q, rnd));
+  }
+
+  // Baraja las 4 opciones de una pregunta del banco
+  function shape(q, rnd) {
+    const opts = shuffle([q.ok, ...q.bad], rnd);
+    return { ...q, opts, right: opts.indexOf(q.ok) };
   }
 
   function record(game, q, correct) {
@@ -112,7 +115,7 @@
     return Math.round(base * LEVELS[lvl].mult * streakMult(streak));
   }
 
-  const api = { LEVELS, ROUND, qid, build, normalize, counts, pick, record, finish, reset, prune, points, streakMult };
+  const api = { LEVELS, ROUND, qid, build, normalize, counts, pick, shape, record, finish, reset, prune, points, streakMult };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SFTrivia = api;
 })(typeof self !== "undefined" ? self : globalThis);

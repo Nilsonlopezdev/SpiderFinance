@@ -3,7 +3,7 @@
 "use strict";
 (function () {
   const T = window.SFTrivia, BANK = window.SF_BANK;
-  const ALL = T.build(BANK);
+  const ALL = T.build(BANK), BY_ID = new Map(ALL.map(q => [q.id, q]));
   const CATS = Object.keys(BANK);
   const LV = T.LEVELS;
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -39,11 +39,90 @@
   };
 
   /* ---------- partida ---------- */
-  function start(cat, lvl) {
-    const qs = T.pick(ALL, game(), cat, lvl, T.ROUND);
-    if (!qs.length) { ctx.toast("No quedan preguntas nuevas aquí. Reinicia el nivel para volver a jugarlo."); return; }
+  /* Con cuenta, el servidor decide qué preguntas das y guarda cuáles ya viste (solo viajan ids).
+     Sin cuenta, todo queda en este teléfono (db.game). */
+  const remote = () => !!(ctx && ctx.api);
+  let SUM = null, sumDirty = true, sumBusy = false, pend = [], flushing = false, pendUid = null;
+  const pendKey = () => "tf.pend." + (ctx.api.user ? ctx.api.user.id : 0);
+  function loadPend() {
+    if (!remote() || pendUid === pendKey()) return;
+    pendUid = pendKey();
+    try { pend = JSON.parse(localStorage.getItem(pendUid)) || []; } catch (e) { pend = []; }
+  }
+  const savePend = () => { try { localStorage.setItem(pendUid, JSON.stringify(pend)); } catch (e) {} };
+  async function flush() {
+    if (!remote() || flushing || !pend.length) return;
+    flushing = true;
+    try {
+      while (pend.length) {
+        const b = pend.slice(0, 50);
+        try { await ctx.api.triviaResponder(b); } catch (e) { if (e.status !== 400) throw e; }
+        pend = pend.slice(b.length); savePend(); sumDirty = true;
+      }
+    } catch (e) { /* sin conexión: queda guardado y se reintenta con la próxima respuesta */ }
+    flushing = false;
+  }
+  async function refresh() {
+    if (!remote() || !sumDirty || sumBusy) return;
+    sumBusy = true;
+    try {
+      await flush();
+      const r = await ctx.api.triviaResumen();
+      SUM = r; if (!pend.length) sumDirty = false;
+    } catch (e) { sumDirty = false; }
+    sumBusy = false;
+    if (G.screen !== "play" && document.querySelector(".tf")) ctx.rerender(false);
+  }
+  /* preguntas vistas y acertadas dentro de un alcance */
+  function seen(cat, lvl) {
+    const out = { n: 0, ok: 0 };
+    if (remote()) {
+      const v = (SUM && SUM.vistas) || {};
+      for (const c of Object.keys(v)) {
+        if (cat !== "all" && c !== cat) continue;
+        for (const l of Object.keys(v[c])) if (!lvl || lvl === "all" || l === lvl) { out.n += v[c][l].n; out.ok += v[c][l].ok; }
+      }
+    } else {
+      for (const q of ALL) {
+        if ((cat !== "all" && q.cat !== cat) || (lvl && lvl !== "all" && q.lvl !== lvl)) continue;
+        const r = game().r[q.id]; if (r !== undefined) { out.n++; out.ok += r; }
+      }
+    }
+    return out;
+  }
+  function cnt(cat, lvl) {
+    const total = ALL.filter(q => (cat === "all" || q.cat === cat) && (!lvl || lvl === "all" || q.lvl === lvl)).length;
+    const v = seen(cat, lvl).n;
+    return { total, done: v, left: Math.max(0, total - v) };
+  }
+  const okTotal = c => {
+    const t = remote() ? ((SUM && SUM.totales) || {}) : game().t;
+    return c === "all" ? Object.values(t).reduce((s, x) => s + (x.ok || 0), 0) : ((t[c] || {}).ok || 0);
+  };
+  const toQ = id => { const q = BY_ID.get(id); return q ? T.shape(q) : null; };
+  async function more() {
+    let add;
+    if (remote()) {
+      const ex = [...G.qs.map(q => q.id), ...pend.map(p => p.id)].slice(-100).join(",");
+      const r = await ctx.api.triviaLote(G.cat, G.lvl, ex);
+      add = r.ids.map(toQ).filter(Boolean);
+    } else add = T.pick(ALL, game(), G.cat, G.lvl, 10);
+    const have = new Set(G.qs.map(q => q.id));
+    add = add.filter(q => !have.has(q.id));
+    G.qs.push(...add);
+    if (!add.length) G.exhausted = true;
+  }
+
+  async function start(cat, lvl) {
+    let qs;
+    try {
+      if (remote()) { loadPend(); await flush(); const r = await ctx.api.triviaLote(cat, lvl, pend.map(p => p.id).join(",")); qs = r.ids.map(toQ).filter(Boolean); }
+      else qs = T.pick(ALL, game(), cat, lvl, T.ROUND);
+    } catch (e) { ctx.toast("Para jugar con tu cuenta necesitas conexión a internet."); return false; }
+    if (!qs.length) { ctx.toast("No quedan preguntas nuevas aquí. Reinicia el nivel para volver a jugarlo."); sumDirty = true; return false; }
     G = { screen: "play", prevBest: game().best, cat, lvl, qs, i: 0, score: 0, streak: 0, bestStreak: 0, okN: 0, ans: null, hist: [], hide: [], total: LV[lvl].time, left: LV[lvl].time, burst: null };
     arm();
+    return true;
   }
   function arm() {
     clearInterval(timer);
@@ -80,7 +159,15 @@
       G.burst = idx === -1 ? WORDS_TIME[0] : rnd(WORDS_BAD); sfx.bad();
     }
     G.hist.push({ q: q.q, ok, right: q.ok, pick: idx >= 0 ? q.opts[idx] : "Sin respuesta" });
-    T.record(game(), q, ok);
+    if (remote()) {
+      loadPend(); pend.push({ id: q.id, ok }); savePend(); flush();
+      const v = SUM && SUM.vistas && ((SUM.vistas[q.cat] = SUM.vistas[q.cat] || {})[q.lvl] = SUM.vistas[q.cat][q.lvl] || { n: 0, ok: 0 });
+      if (v) { v.n++; if (ok) v.ok++; }
+      if (G.qs.length - G.i - 1 <= 2 && !G.fetching && !G.exhausted) G.fetching = more().catch(() => {}).finally(() => { G.fetching = null; });
+    } else {
+      T.record(game(), q, ok);
+      if (G.qs.length - G.i - 1 <= 2 && !G.exhausted) more();
+    }
     ctx.save();
     ctx.rerender();
     stopAdv(); adv = setTimeout(() => { adv = null; if (document.querySelector(".tf-play")) next(); }, 800);
@@ -93,19 +180,19 @@
     if (!G.hist.length) { G = { screen: "home" }; return; }
     T.finish(game(), G.score);
     G.newBest = G.score > 0 && G.score > G.prevBest;
-    G.noMore = T.counts(ALL, game(), G.cat, G.lvl).left === 0;
-    G.screen = "result"; ctx.save(); sfx.win();
+    G.screen = "result"; sumDirty = true; flush(); ctx.save(); sfx.win();
   }
 
-  function next() {
-    if (G.ans === null) return;
-    stopAdv();
-    G.burst = null;
-    if (G.i + 1 >= G.qs.length) G.qs.push(...T.pick(ALL, game(), G.cat, G.lvl, 10)); // ronda infinita: se piden 10 nuevas sin repetir
-    if (G.i + 1 >= G.qs.length) end(); // ya no quedan preguntas nuevas
-    else {
-      G.i++; G.ans = null; G.hide = []; G.left = G.total; G.lastTick = null; G.screen = "play"; arm();
+  async function next() {
+    if (G.ans === null || G.busy) return;
+    const me = G; me.busy = true; stopAdv(); me.burst = null;
+    if (me.i + 1 >= me.qs.length && !me.exhausted) {
+      try { if (me.fetching) await me.fetching; if (me.i + 1 >= me.qs.length) await more(); } catch (e) { ctx.toast("Sin conexión: no se pudieron cargar más preguntas."); }
     }
+    if (G !== me) return;
+    me.busy = false;
+    if (me.i + 1 >= me.qs.length) end();
+    else { me.i++; me.ans = null; me.hide = []; me.left = me.total; me.lastTick = null; me.screen = "play"; arm(); }
     ctx.rerender(false);
   }
 
@@ -120,9 +207,9 @@
 
   function home() {
     const g = game();
-    const totalOk = Object.values(g.t).reduce((s, x) => s + x.ok, 0);
+    const totalOk = okTotal("all");
     const cards = [...CATS, "all"].map(c => {
-      const k = T.counts(ALL, g, c), ok = (g.t[c] || {}).ok || 0;
+      const k = cnt(c), ok = okTotal(c);
       const done = k.left === 0;
       return `<button class="tf-cat${c === "mix" ? " tf-light" : ""}" style="--c:${catColor(c)}" data-act="tf-cat" data-cat="${c}">
         <span class="tf-name">${esc(catName(c))}</span><span class="tf-sub">${c === "all" ? "Todas las categorías" : esc(BANK[c].sub)}</span>
@@ -137,9 +224,9 @@
   }
 
   function levelPick() {
-    const g = game(), c = G.cat, pal = catColor(c);
+    const c = G.cat, pal = catColor(c);
     const rows = Object.keys(LV).map(l => {
-      const k = T.counts(ALL, g, c, l);
+      const k = cnt(c, l);
       const empty = k.total === 0;
       return `<div class="tf-panel tf-lv"><div><div class="tf-lvname">${LV[l].name}</div><div class="tf-sub2">${LV[l].time} s por pregunta · puntos x${LV[l].mult}</div>
         <div class="tf-sub2"><b>${k.left}</b> de ${k.total} sin ver</div></div>
@@ -173,7 +260,7 @@
 
   function result() {
     const n = G.hist.length, pct = G.okN / n, pal = catColor(G.cat);
-    const k = T.counts(ALL, game(), G.cat, G.lvl);
+    const k = cnt(G.cat, G.lvl);
     const miss = G.hist.filter(h => !h.ok).map(h => `<div><span class="tf-m tf-n">✗</span><span>${esc(h.q)}<small>Respuesta: ${esc(h.right)}</small></span></div>`).join("");
     return `<div class="tf tf-enter" style="--cat:${pal}"><div class="tf-panel tf-result">
       ${G.newBest ? `<div class="tf-newbest">¡NUEVO RÉCORD!</div>` : ""}
@@ -187,17 +274,23 @@
   /* ---------- API para app.js ---------- */
   function view(c) {
     ctx = c;
-    T.prune(ALL, game());
+    if (!remote()) T.prune(ALL, game());
+    else loadPend();
+    if (G.screen !== "play") refresh();
     if (G.screen === "play" && !document.querySelector(".tf-play") && G.ans === null) arm(); // volvió a la pantalla
     return G.screen === "play" ? play() : G.screen === "result" ? result() : G.screen === "level" ? levelPick() : home();
   }
 
   function act(name, el) {
     switch (name) {
-      case "tf-cat": G = { screen: "level", cat: el.dataset.cat }; break;
-      case "tf-home": stop(); stopAdv(); G = { screen: "home" }; break;
-      case "tf-go": start(G.cat, el.dataset.lvl); break;
-      case "tf-reset": T.reset(ALL, game(), G.cat, el.dataset.lvl); ctx.save(); ctx.toast("Nivel reiniciado."); break;
+      case "tf-cat": G = { screen: "level", cat: el.dataset.cat }; sumDirty = true; break;
+      case "tf-home": stop(); stopAdv(); G = { screen: "home" }; sumDirty = true; break;
+      case "tf-go": start(G.cat, el.dataset.lvl).then(ok => { if (ok) ctx.rerender(false); }); return true;
+      case "tf-reset": {
+        const cat = G.cat, lvl = el.dataset.lvl;
+        if (remote()) ctx.api.triviaReiniciar(cat, lvl).then(() => { sumDirty = true; ctx.toast("Nivel reiniciado."); refresh(); }).catch(() => ctx.toast("No se pudo reiniciar. Revisa tu conexión."));
+        else { T.reset(ALL, game(), cat, lvl); ctx.save(); ctx.toast("Nivel reiniciado."); }
+        return true; }
       case "tf-ans": answer(+el.dataset.i); return true;
       case "tf-next": next(); return true;
       case "tf-quit": end(); break;

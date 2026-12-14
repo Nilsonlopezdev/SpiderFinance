@@ -31,7 +31,7 @@ export function mountAdmin(app, { repo, config, requireAuth, h, fail, bus, token
   }));
 
   app.get("/api/admin/top", requireAdmin, h(async (_req, res) => {
-    res.json(computeTop(await repo.gameRows()));
+    res.json(computeTop(await repo.triviaTotales()));
   }));
 
   /* Compatibilidad con la ruta anterior. */

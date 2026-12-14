@@ -5,35 +5,74 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import { createRepo, migrate } from "../src/db.js";
 
-test("el Top del minijuego ordena por aciertos y valida los datos", async () => {
+async function setup() {
   const { Pool } = newDb().adapters.createPg();
   const pool = new Pool(); await migrate(pool);
-  const repo = createRepo(pool);
-  const app = createApp({ repo, logger: {}, config: { jwtSecret: "x".repeat(40), allowedOrigins: [], adminEmails: ["admin@test.com"], authRateLimit: 1000, backupDir: "/no/existe" }, sendMail: null });
+  const app = createApp({ repo: createRepo(pool), logger: {}, config: { jwtSecret: "x".repeat(40), allowedOrigins: [], adminEmails: ["admin@test.com"], authRateLimit: 1000, backupDir: "/no/existe" }, sendMail: null });
   const reg = async (email, nombre) => (await request(app).post("/api/auth/registro").send({ email, password: "clave-segura-1", nombre })).body;
-  const admin = await reg("admin@test.com", "Admin"), ana = await reg("ana@test.com", "Ana"), beto = await reg("beto@test.com", "Beto");
-  const put = (u, game) => request(app).put("/api/datos").set("Authorization", `Bearer ${u.access}`).send({ version: 0, datos: { game } });
-  assert.equal((await put(ana, { r: {}, t: { anime: { ok: 12, n: 15 }, games: { ok: 3, n: 4 } }, best: 1, played: 1 })).status, 200);
-  assert.equal((await put(beto, { r: {}, t: { anime: { ok: 5, n: 5 }, inventada: { ok: 99, n: 99 }, memes: { ok: 900, n: 2 } } })).status, 200);
-  assert.equal((await request(app).get("/api/admin/top").set("Authorization", `Bearer ${ana.access}`)).status, 403);
+  const as = u => ({ get: p => request(app).get(p).set("Authorization", `Bearer ${u.access}`), post: (p, b) => request(app).post(p).set("Authorization", `Bearer ${u.access}`).send(b) });
+  return { app, reg, as };
+}
+
+test("el servidor da preguntas nuevas y las que se responden no vuelven a salir", async () => {
+  const { reg, as } = await setup();
+  const ana = as(await reg("ana@test.com", "Ana"));
+  const seen = new Set();
+  for (let ronda = 0; ronda < 20; ronda++) {
+    const r = await ana.get("/api/trivia/lote?cat=anime&lvl=f&n=5");
+    assert.equal(r.status, 200);
+    if (!r.body.ids.length) break;
+    for (const id of r.body.ids) assert.ok(!seen.has(id), "se repitió " + id);
+    r.body.ids.forEach(id => seen.add(id));
+    assert.equal((await ana.post("/api/trivia/respuestas", { respuestas: r.body.ids.map((id, i) => ({ id, ok: i % 2 === 0 })) })).body.guardadas, r.body.ids.length);
+  }
+  assert.equal(seen.size, 9); // el banco tiene 9 de anime facilito
+  assert.equal((await ana.get("/api/trivia/lote?cat=anime&lvl=f")).body.ids.length, 0);
+  // reenviar la misma respuesta no suma dos veces
+  const [id] = [...seen];
+  assert.equal((await ana.post("/api/trivia/respuestas", { respuestas: [{ id, ok: true }] })).body.guardadas, 0);
+  const sum = (await ana.get("/api/trivia/resumen")).body.vistas.anime.f;
+  assert.deepEqual(sum, { n: 9, ok: 5 });
+  // otro usuario no se ve afectado
+  const beto = as(await reg("beto@test.com", "Beto"));
+  assert.equal((await beto.get("/api/trivia/lote?cat=anime&lvl=f&n=20")).body.ids.length, 9);
+  // reiniciar libera las preguntas
+  assert.equal((await ana.post("/api/trivia/reiniciar", { cat: "anime", lvl: "f" })).status, 204);
+  assert.equal((await ana.get("/api/trivia/lote?cat=anime&lvl=f&n=20")).body.ids.length, 9);
+});
+
+test("el servidor rechaza ids inventadas, categorías falsas y respeta las excluidas", async () => {
+  const { reg, as } = await setup();
+  const ana = as(await reg("ana@test.com", "Ana"));
+  assert.equal((await ana.get("/api/trivia/lote?cat=zzz")).status, 400);
+  assert.equal((await ana.get("/api/trivia/lote?lvl=zzz")).status, 400);
+  assert.equal((await ana.post("/api/trivia/respuestas", { respuestas: [{ id: "inventada", ok: true }] })).body.guardadas, 0);
+  const a = (await ana.get("/api/trivia/lote?cat=memes&n=3")).body.ids;
+  const b = (await ana.get(`/api/trivia/lote?cat=memes&n=20&ex=${a.join(",")}`)).body.ids;
+  assert.ok(a.every(id => !b.includes(id)));
+  assert.equal((await request((await setup()).app).get("/api/trivia/lote")).status, 401);
+});
+
+test("el Top sale de las respuestas guardadas en el servidor", async () => {
+  const { app, reg, as } = await setup();
+  const admin = await reg("admin@test.com", "Admin"), ana = as(await reg("ana@test.com", "Ana")), beto = as(await reg("beto@test.com", "Beto"));
+  const jugar = async (u, cat, aciertos, total) => {
+    const ids = (await u.get(`/api/trivia/lote?cat=${cat}&lvl=f&n=${total}`)).body.ids;
+    await u.post("/api/trivia/respuestas", { respuestas: ids.map((id, i) => ({ id, ok: i < aciertos })) });
+  };
+  await jugar(ana, "anime", 6, 8); await jugar(ana, "games", 3, 4); await jugar(beto, "anime", 2, 2);
+  assert.equal((await request(app).get("/api/admin/top").set("Authorization", `Bearer ${(await reg("x@test.com", "X")).access}`)).status, 403);
   const r = await request(app).get("/api/admin/top").set("Authorization", `Bearer ${admin.access}`);
   assert.equal(r.status, 200);
   const anime = r.body.categorias.find(c => c.cat === "anime");
   assert.equal(anime.titulo, "El más otaku");
-  assert.deepEqual(anime.top.map(x => x.nombre), ["Ana", "Beto"]);
+  assert.deepEqual(anime.top.map(x => [x.nombre, x.ok]), [["Ana", 6], ["Beto", 2]]);
   assert.equal(r.body.categorias.find(c => c.cat === "games").titulo, "El más friki");
-  assert.deepEqual(r.body.categorias.find(c => c.cat === "memes").top[0], { id: beto.user ? beto.user.id : r.body.categorias.find(c => c.cat === "memes").top[0].id, nombre: "Beto", ok: 2, n: 2, pct: 100 });
-  assert.ok(!r.body.categorias.some(c => c.cat === "inventada"));
   assert.equal(r.body.general.top[0].nombre, "Ana");
+  assert.equal(r.body.general.top[0].ok, 9);
   assert.equal(r.body.jugadores, 2);
-});
-
-test("una cuenta con decenas de miles de preguntas vistas se guarda sin problema", async () => {
-  const { Pool } = newDb().adapters.createPg();
-  const pool = new Pool(); await migrate(pool);
-  const app = createApp({ repo: createRepo(pool), logger: {}, config: { jwtSecret: "x".repeat(40), allowedOrigins: [], adminEmails: [], authRateLimit: 1000, backupDir: "/no/existe" }, sendMail: null });
-  const u = (await request(app).post("/api/auth/registro").send({ email: "g@test.com", password: "clave-segura-1", nombre: "G" })).body;
-  const r = {}; for (let i = 0; i < 30000; i++) r["q" + i.toString(36)] = i % 2;
-  const res = await request(app).put("/api/datos").set("Authorization", `Bearer ${u.access}`).send({ version: 0, datos: { game: { r, t: {}, best: 0, played: 0 } } });
-  assert.equal(res.status, 200);
+  // reiniciar no borra el Top
+  await ana.post("/api/trivia/reiniciar", { cat: "anime", lvl: "all" });
+  const r2 = await request(app).get("/api/admin/top").set("Authorization", `Bearer ${admin.access}`);
+  assert.equal(r2.body.categorias.find(c => c.cat === "anime").top[0].ok, 6);
 });
