@@ -160,6 +160,26 @@ export function createRepo(pool) {
     triviaReiniciar: (uid, cat, lvl) => pool.query(
       "DELETE FROM trivia_vistas WHERE usuario_id = $1 AND ($2::text IS NULL OR cat = $2) AND ($3::text IS NULL OR lvl = $3)",
       [uid, cat || null, lvl || null]),
+    /* banco de preguntas */
+    triviaBancoTodo: () => pool.query("SELECT id, cat, lvl, q, correcta, m1, m2, m3, dato, activa, rev FROM trivia_preguntas ORDER BY rev, id").then(r => r.rows.map(x => ({ ...x, rev: Number(x.rev) }))),
+    async triviaBancoAgregar(rows) {
+      const m = await one("SELECT COALESCE(MAX(rev), 0) AS m FROM trivia_preguntas");
+      let rev = Number(m.m), n = 0;
+      for (const r of rows) {
+        if (await one("SELECT 1 AS x FROM trivia_preguntas WHERE id = $1", [r.id])) continue;
+        await pool.query("INSERT INTO trivia_preguntas (id, cat, lvl, q, correcta, m1, m2, m3, dato, rev) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          [r.id, r.cat, r.lvl, r.q, r.correcta, r.m1, r.m2, r.m3, r.dato || "", ++rev]);
+        n++;
+      }
+      return n;
+    },
+    async triviaBancoCambiar(id, c) {
+      const m = await one("SELECT COALESCE(MAX(rev), 0) AS m FROM trivia_preguntas");
+      const row = await one(
+        "UPDATE trivia_preguntas SET activa = COALESCE($2, activa), correcta = COALESCE($3, correcta), m1 = COALESCE($4, m1), m2 = COALESCE($5, m2), m3 = COALESCE($6, m3), dato = COALESCE($7, dato), rev = $8 WHERE id = $1 RETURNING id",
+        [id, c.activa ?? null, c.correcta ?? null, c.m1 ?? null, c.m2 ?? null, c.m3 ?? null, c.dato ?? null, Number(m.m) + 1]);
+      return !!row;
+    },
     triviaTotalesDe: uid => pool.query("SELECT cat, ok, n FROM trivia_totales WHERE usuario_id = $1", [uid]).then(r => r.rows),
     triviaTotales: () => pool.query(
       "SELECT t.cat, t.ok, t.n, u.id, u.nombre, u.email FROM trivia_totales t JOIN usuarios u ON u.id = t.usuario_id WHERE NOT u.bloqueado AND t.ok > 0").then(r => r.rows),

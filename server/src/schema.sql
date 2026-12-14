@@ -103,3 +103,19 @@ CREATE TABLE IF NOT EXISTS trivia_totales (
   n           INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (usuario_id, cat)
 );
+
+-- Banco de preguntas de la trivia (se administra desde el panel; la primera vez se llena con el banco incluido en la app).
+CREATE TABLE IF NOT EXISTS trivia_preguntas (
+  id        TEXT PRIMARY KEY,
+  cat       TEXT NOT NULL,
+  lvl       TEXT NOT NULL,
+  q         TEXT NOT NULL,
+  correcta  TEXT NOT NULL,
+  m1        TEXT NOT NULL,
+  m2        TEXT NOT NULL,
+  m3        TEXT NOT NULL,
+  dato      TEXT NOT NULL DEFAULT '',
+  activa    BOOLEAN NOT NULL DEFAULT true,
+  rev       BIGINT NOT NULL,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);

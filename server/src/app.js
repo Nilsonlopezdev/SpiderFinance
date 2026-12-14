@@ -332,8 +332,8 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   }));
 
   /* ---------- administrador ---------- */
-  mountTrivia(app, { repo, requireAuth, h, fail });
-  mountAdmin(app, { repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser });
+  const trivia = mountTrivia(app, { repo, requireAuth, h, fail });
+  mountAdmin(app, { trivia, repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser });
   app.use("/admin", express.static(fileURLToPath(new URL("../admin/", import.meta.url)), { index: "index.html", maxAge: "1h" }));
 
   /* ---------- errores ---------- */

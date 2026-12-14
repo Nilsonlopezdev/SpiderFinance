@@ -111,6 +111,7 @@
     sendSuggestion: (tipo, mensaje) => call("/api/sugerencias", { method: "POST", body: { tipo, mensaje } }),
     heartbeat: () => call("/api/latido", { method: "POST", body: {} }),
     sendEvents: eventos => call("/api/eventos", { method: "POST", body: { eventos } }),
+    triviaBanco: desde => call(`/api/trivia/banco?desde=${Number(desde) || 0}`),
     triviaLote: (cat, lvl, ex) => call(`/api/trivia/lote?cat=${encodeURIComponent(cat)}&lvl=${encodeURIComponent(lvl)}&n=10&ex=${encodeURIComponent(ex)}`),
     triviaResponder: respuestas => call("/api/trivia/respuestas", { method: "POST", body: { respuestas } }),
     triviaResumen: () => call("/api/trivia/resumen"),

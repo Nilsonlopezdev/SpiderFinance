@@ -3,7 +3,19 @@
 "use strict";
 (function () {
   const T = window.SFTrivia, BANK = window.SF_BANK;
-  const ALL = T.build(BANK), BY_ID = new Map(ALL.map(q => [q.id, q]));
+  /* El banco viene del servidor (se administra desde el panel) y se guarda una copia en el teléfono.
+     Si todavía no hay copia, se usa el banco que trae la app. */
+  const BANK_KEY = "tf.banco";
+  let cache = null, ALL = [], BY_ID = new Map();
+  try { cache = JSON.parse(localStorage.getItem(BANK_KEY)); } catch (e) {}
+  if (!cache || typeof cache.rows !== "object" || !cache.rows) cache = null;
+  function rebuild() {
+    ALL = cache
+      ? Object.values(cache.rows).filter(r => r[9]).map(r => ({ id: r[0], cat: r[1], lvl: r[2], q: r[3], ok: r[4], bad: [r[5], r[6], r[7]], fact: r[8] || "" })).filter(q => BANK[q.cat] && LV[q.lvl])
+      : T.build(BANK);
+    BY_ID = new Map(ALL.map(q => [q.id, q]));
+  }
+  rebuild();
   const CATS = Object.keys(BANK);
   const LV = T.LEVELS;
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -66,7 +78,7 @@
     if (!remote() || !sumDirty || sumBusy) return;
     sumBusy = true;
     try {
-      await flush();
+      await flush(); await syncBank();
       const r = await ctx.api.triviaResumen();
       SUM = r; if (!pend.length) sumDirty = false;
     } catch (e) { sumDirty = false; }
@@ -99,6 +111,20 @@
     const t = remote() ? ((SUM && SUM.totales) || {}) : game().t;
     return c === "all" ? Object.values(t).reduce((s, x) => s + (x.ok || 0), 0) : ((t[c] || {}).ok || 0);
   };
+  /* Descarga solo lo nuevo o cambiado del banco. Devuelve true si hubo cambios. */
+  async function syncBank() {
+    if (!remote()) return false;
+    try {
+      const r = await ctx.api.triviaBanco(cache ? cache.rev : 0);
+      if (!r.preguntas.length && cache) return false;
+      const rows = cache ? cache.rows : {};
+      for (const p of r.preguntas) rows[p[0]] = p;
+      cache = { rev: r.rev, rows };
+      try { localStorage.setItem(BANK_KEY, JSON.stringify(cache)); } catch (e) {}
+      rebuild();
+      return true;
+    } catch (e) { return false; }
+  }
   const toQ = id => { const q = BY_ID.get(id); return q ? T.shape(q) : null; };
   async function more() {
     let add;
@@ -106,6 +132,7 @@
       const ex = [...G.qs.map(q => q.id), ...pend.map(p => p.id)].slice(-100).join(",");
       const r = await ctx.api.triviaLote(G.cat, G.lvl, ex);
       add = r.ids.map(toQ).filter(Boolean);
+      if (add.length < r.ids.length && await syncBank()) add = r.ids.map(toQ).filter(Boolean); // preguntas nuevas que aún no teníamos
     } else add = T.pick(ALL, game(), G.cat, G.lvl, 10);
     const have = new Set(G.qs.map(q => q.id));
     add = add.filter(q => !have.has(q.id));
@@ -116,7 +143,7 @@
   async function start(cat, lvl) {
     let qs;
     try {
-      if (remote()) { loadPend(); await flush(); const r = await ctx.api.triviaLote(cat, lvl, pend.map(p => p.id).join(",")); qs = r.ids.map(toQ).filter(Boolean); }
+      if (remote()) { loadPend(); await flush(); await syncBank(); const r = await ctx.api.triviaLote(cat, lvl, pend.map(p => p.id).join(",")); qs = r.ids.map(toQ).filter(Boolean); }
       else qs = T.pick(ALL, game(), cat, lvl, T.ROUND);
     } catch (e) { ctx.toast("Para jugar con tu cuenta necesitas conexión a internet."); return false; }
     if (!qs.length) { ctx.toast("No quedan preguntas nuevas aquí. Reinicia el nivel para volver a jugarlo."); sumDirty = true; return false; }

@@ -76,3 +76,36 @@ test("el Top sale de las respuestas guardadas en el servidor", async () => {
   const r2 = await request(app).get("/api/admin/top").set("Authorization", `Bearer ${admin.access}`);
   assert.equal(r2.body.categorias.find(c => c.cat === "anime").top[0].ok, 6);
 });
+
+test("el panel agrega preguntas, la app las descarga por revisiones y se pueden desactivar", async () => {
+  const { app, reg, as } = await setup();
+  const admin = await reg("admin@test.com", "Admin"), ana = as(await reg("ana@test.com", "Ana"));
+  const A = (m, p, b) => request(app)[m](p).set("Authorization", `Bearer ${admin.access}`).send(b);
+  const base = (await ana.get("/api/trivia/banco?desde=0")).body;
+  assert.ok(base.preguntas.length >= 150 && base.rev > 0);
+  assert.equal((await ana.get(`/api/trivia/banco?desde=${base.rev}`)).body.preguntas.length, 0);
+  // solo admin
+  assert.equal((await request(app).post("/api/admin/preguntas").set("Authorization", `Bearer ${(await reg("z@test.com", "Z")).access}`).send({ preguntas: [] })).status, 403);
+  const nueva = { cat: "memes", lvl: "f", q: "¿Cuál es el meme de prueba número uno?", ok: "Este", bad: ["Aquel", "Otro", "Ninguno"], fact: "Dato." };
+  const r = await A("post", "/api/admin/preguntas", { preguntas: [nueva, nueva, { ...nueva, q: "¿Otra pregunta con respuestas repetidas?", bad: ["Este", "A", "B"] }, { ...nueva, cat: "xx" }] });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.agregadas, 1);
+  assert.deepEqual(r.body.saltadas.map(s => s.motivo).sort(), ["categoría inválida", "las 4 respuestas deben ser distintas", "ya existe"]);
+  const inc = (await ana.get(`/api/trivia/banco?desde=${base.rev}`)).body;
+  assert.equal(inc.preguntas.length, 1);
+  const id = inc.preguntas[0][0];
+  // la pregunta nueva se reparte
+  const lote = (await ana.get("/api/trivia/lote?cat=memes&lvl=f&n=20")).body.ids;
+  assert.ok(lote.includes(id));
+  // desactivarla: ya no se reparte y la app recibe el cambio
+  assert.equal((await A("patch", `/api/admin/preguntas/${id}`, { activa: false })).status, 200);
+  assert.ok(!(await ana.get("/api/trivia/lote?cat=memes&lvl=f&n=20")).body.ids.includes(id));
+  const inc2 = (await ana.get(`/api/trivia/banco?desde=${inc.rev}`)).body;
+  assert.equal(inc2.preguntas[0][9], 0);
+  // corregir respuestas
+  assert.equal((await A("patch", `/api/admin/preguntas/${id}`, { ok: "Nueva correcta" })).status, 200);
+  const lista = (await A("get", "/api/admin/preguntas?cat=memes&q=prueba número")).body;
+  assert.equal(lista.preguntas[0].ok, "Nueva correcta");
+  assert.ok(lista.conteo.memes.f >= 8);
+  assert.equal((await A("patch", "/api/admin/preguntas/noexiste", { activa: true })).status, 404);
+});
