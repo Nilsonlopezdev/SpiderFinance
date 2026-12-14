@@ -203,3 +203,4 @@ h1, h2, .tf-display { font-family: var(--display); font-weight: 400; letter-spac
 .tf-logo{text-align:center}
 .tf-answers .tf-ans{color:var(--fg)}
 .tf-answers .tf-ans.tf-right,.tf-answers .tf-ans.tf-wrong{color:#fff}
+.tf-quit{align-self:flex-end}

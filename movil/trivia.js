@@ -42,7 +42,7 @@
   function start(cat, lvl) {
     const qs = T.pick(ALL, game(), cat, lvl, T.ROUND);
     if (!qs.length) { ctx.toast("No quedan preguntas nuevas aquí. Reinicia el nivel para volver a jugarlo."); return; }
-    G = { screen: "play", prevBest: game().best, cat, lvl, qs, i: 0, score: 0, streak: 0, bestStreak: 0, okN: 0, ans: null, hist: [], hide: [], p50: true, pT: true, total: LV[lvl].time, left: LV[lvl].time, burst: null };
+    G = { screen: "play", prevBest: game().best, cat, lvl, qs, i: 0, score: 0, streak: 0, bestStreak: 0, okN: 0, ans: null, hist: [], hide: [], total: LV[lvl].time, left: LV[lvl].time, burst: null };
     arm();
   }
   function arm() {
@@ -51,6 +51,8 @@
     timer = setInterval(tickTimer, 100);
   }
   function stop() { clearInterval(timer); timer = null; }
+  let adv = null;
+  const stopAdv = () => { clearTimeout(adv); adv = null; };
   function tickTimer() {
     if (!document.querySelector(".tf-play") || G.screen !== "play" || G.ans !== null) { stop(); return; }
     G.left = Math.max(0, (G.end - Date.now()) / 1000);
@@ -81,12 +83,14 @@
     T.record(game(), q, ok);
     ctx.save();
     ctx.rerender();
+    stopAdv(); adv = setTimeout(() => { adv = null; if (document.querySelector(".tf-play")) next(); }, ok ? 1800 : 2600);
     const b = document.querySelector(".tf-burst");
     if (b) { b.classList.add("tf-go"); setTimeout(() => b.remove(), 800); }
   }
 
   function next() {
     if (G.ans === null) return;
+    stopAdv();
     G.burst = null;
     if (G.i + 1 >= G.qs.length) {
       T.finish(game(), G.score);
@@ -151,9 +155,9 @@
     }).join("");
     const streak = G.streak >= 3 && !locked ? `<div class="tf-streak">RACHA x${T.streakMult(G.streak)}</div>` : "";
     const foot = locked
-      ? `<div class="tf-panel"><p class="tf-fact"><b>${G.ans === q.right ? "+" + G.gain + " puntos. " : G.ans === -1 ? "Se acabó el tiempo. " : "Era: " + esc(q.ok) + ". "}</b>${esc(q.fact)}</p><button class="tf-next tf-full" data-act="tf-next">${G.i + 1 >= n ? "Ver resultado" : "Siguiente"}</button></div>`
-      : `<div class="tf-powers"><button class="tf-power" data-act="tf-5050" ${G.p50 ? "" : "disabled"}><b>50/50</b> quitar 2</button><button class="tf-power" data-act="tf-time" ${G.pT ? "" : "disabled"}><b>+5 s</b> más tiempo</button></div>`;
-    return `<div class="tf tf-play" style="--cat:${pal}">${G.burst ? `<div class="tf-burst" style="color:${G.ans === q.right ? "var(--ok)" : "var(--bad)"}">${G.burst}</div>` : ""}
+      ? `<div class="tf-panel"><p class="tf-fact"><b>${G.ans === q.right ? "+" + G.gain + " puntos. " : G.ans === -1 ? "Se acabó el tiempo. " : "Era: " + esc(q.ok) + ". "}</b>${esc(q.fact)}</p></div>`
+      : "";
+    return `<div class="tf tf-play" style="--cat:${pal}"><button class="tf-ghost tf-small tf-quit" data-act="tf-quit">Rendirse</button>${G.burst ? `<div class="tf-burst" style="color:${G.ans === q.right ? "var(--ok)" : "var(--bad)"}">${G.burst}</div>` : ""}
       <div class="tf-hud"><span class="tf-chip">${Math.ceil(G.left)} s</span><div class="tf-progress">${prog}</div><div class="tf-score"><div class="tf-label">${LV[G.lvl].name}</div><span class="tf-display">${G.score}</span></div></div>
       <div class="tf-timer ${G.left <= 5 && !locked ? "tf-low" : ""}"><div style="transform:scaleX(${Math.min(1, G.left / G.total)})"></div></div>
       <div class="tf-panel tf-question">${streak}<span class="tf-qnum">${esc(catName(q.cat))} · ${G.i + 1}/${n}</span><h2>${esc(q.q)}</h2></div>
@@ -184,18 +188,12 @@
   function act(name, el) {
     switch (name) {
       case "tf-cat": G = { screen: "level", cat: el.dataset.cat }; break;
-      case "tf-home": stop(); G = { screen: "home" }; break;
+      case "tf-home": stop(); stopAdv(); G = { screen: "home" }; break;
       case "tf-go": start(G.cat, el.dataset.lvl); break;
       case "tf-reset": T.reset(ALL, game(), G.cat, el.dataset.lvl); ctx.save(); ctx.toast("Nivel reiniciado."); break;
       case "tf-ans": answer(+el.dataset.i); return true;
       case "tf-next": next(); return true;
-      case "tf-5050": {
-        if (!G.p50 || G.ans !== null) return true;
-        const q = G.qs[G.i], wrong = q.opts.map((_, k) => k).filter(k => k !== q.right);
-        G.hide = wrong.sort(() => Math.random() - .5).slice(0, 2); G.p50 = false; break; }
-      case "tf-time":
-        if (!G.pT || G.ans !== null) return true;
-        G.pT = false; G.left = Math.min(G.total + 5, G.left + 5); G.total = Math.max(G.total, G.left); G.end = Date.now() + G.left * 1000; break;
+      case "tf-quit": stop(); stopAdv(); G = { screen: "home" }; break;
       case "tf-mute": muted = !muted; store.set("tf.muted", muted ? "1" : "0"); break;
       default: return false;
     }
