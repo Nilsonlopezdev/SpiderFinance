@@ -27,3 +27,13 @@ test("el Top del minijuego ordena por aciertos y valida los datos", async () => 
   assert.equal(r.body.general.top[0].nombre, "Ana");
   assert.equal(r.body.jugadores, 2);
 });
+
+test("una cuenta con decenas de miles de preguntas vistas se guarda sin problema", async () => {
+  const { Pool } = newDb().adapters.createPg();
+  const pool = new Pool(); await migrate(pool);
+  const app = createApp({ repo: createRepo(pool), logger: {}, config: { jwtSecret: "x".repeat(40), allowedOrigins: [], adminEmails: [], authRateLimit: 1000, backupDir: "/no/existe" }, sendMail: null });
+  const u = (await request(app).post("/api/auth/registro").send({ email: "g@test.com", password: "clave-segura-1", nombre: "G" })).body;
+  const r = {}; for (let i = 0; i < 30000; i++) r["q" + i.toString(36)] = i % 2;
+  const res = await request(app).put("/api/datos").set("Authorization", `Bearer ${u.access}`).send({ version: 0, datos: { game: { r, t: {}, best: 0, played: 0 } } });
+  assert.equal(res.status, 200);
+});

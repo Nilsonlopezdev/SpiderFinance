@@ -204,3 +204,4 @@ h1, h2, .tf-display { font-family: var(--display); font-weight: 400; letter-spac
 .tf-answers .tf-ans{color:var(--fg)}
 .tf-answers .tf-ans.tf-right,.tf-answers .tf-ans.tf-wrong{color:#fff}
 .tf-quit{align-self:flex-end}
+.tf-counts{text-align:center;font-weight:700;font-size:.9rem;color:var(--muted)}.tf-counts .tf-yes{color:var(--ok)}.tf-counts .tf-no{color:var(--bad)}

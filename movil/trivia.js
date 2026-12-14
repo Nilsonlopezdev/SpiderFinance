@@ -83,20 +83,27 @@
     T.record(game(), q, ok);
     ctx.save();
     ctx.rerender();
-    stopAdv(); adv = setTimeout(() => { adv = null; if (document.querySelector(".tf-play")) next(); }, ok ? 1800 : 2600);
+    stopAdv(); adv = setTimeout(() => { adv = null; if (document.querySelector(".tf-play")) next(); }, 800);
     const b = document.querySelector(".tf-burst");
     if (b) { b.classList.add("tf-go"); setTimeout(() => b.remove(), 800); }
+  }
+
+  function end() {
+    stop(); stopAdv();
+    if (!G.hist.length) { G = { screen: "home" }; return; }
+    T.finish(game(), G.score);
+    G.newBest = G.score > 0 && G.score > G.prevBest;
+    G.noMore = T.counts(ALL, game(), G.cat, G.lvl).left === 0;
+    G.screen = "result"; ctx.save(); sfx.win();
   }
 
   function next() {
     if (G.ans === null) return;
     stopAdv();
     G.burst = null;
-    if (G.i + 1 >= G.qs.length) {
-      T.finish(game(), G.score);
-      G.newBest = G.score > 0 && G.score > G.prevBest;
-      G.screen = "result"; ctx.save(); sfx.win();
-    } else {
+    if (G.i + 1 >= G.qs.length) G.qs.push(...T.pick(ALL, game(), G.cat, G.lvl, 10)); // ronda infinita: se piden 10 nuevas sin repetir
+    if (G.i + 1 >= G.qs.length) end(); // ya no quedan preguntas nuevas
+    else {
       G.i++; G.ans = null; G.hide = []; G.left = G.total; G.lastTick = null; G.screen = "play"; arm();
     }
     ctx.rerender(false);
@@ -126,7 +133,7 @@
       <div class="tf-panel tf-best"><div><div class="tf-label">Tu récord</div><b>${g.best}</b></div><div><div class="tf-label">Aciertos</div><b>${totalOk}</b></div><div><div class="tf-label">Partidas</div><b>${g.played}</b></div>
         <button class="tf-iconbtn" data-act="tf-mute" aria-label="${muted ? "Activar sonido" : "Silenciar"}">${muted ? "🔇" : "🔊"}</button></div>
       <div class="tf-cats">${cards}</div>
-      <div class="tf-panel tf-how"><span class="tf-label">Cómo se juega</span><ul><li>Cada ronda son 10 preguntas y no se repiten.</li><li>Más rápido y más difícil, más puntos. Con 3 aciertos seguidos se multiplican.</li><li>Tu avance queda guardado en tu cuenta y el administrador ve el Top.</li></ul></div></div>`;
+      <div class="tf-panel tf-how"><span class="tf-label">Cómo se juega</span><ul><li>No hay límite de preguntas: juegas hasta que toques Rendirse o se acaben. Cada pregunta sale una sola vez.</li><li>Más rápido y más difícil, más puntos. Con 3 aciertos seguidos se multiplican.</li><li>Tu avance queda guardado en tu cuenta y el administrador ve el Top.</li></ul></div></div>`;
   }
 
   function levelPick() {
@@ -145,8 +152,8 @@
   }
 
   function play() {
-    const q = G.qs[G.i], n = G.qs.length, locked = G.ans !== null, pal = catColor(G.cat === "all" ? q.cat : G.cat);
-    const prog = G.qs.map((_, k) => `<i class="${k < G.hist.length ? (G.hist[k].ok ? "tf-ok" : "tf-bad") : k === G.i ? "tf-now" : ""}"></i>`).join("");
+    const q = G.qs[G.i], locked = G.ans !== null, pal = catColor(G.cat === "all" ? q.cat : G.cat);
+    const prog = `<span class="tf-counts"><b class="tf-yes">${G.okN} bien</b> · <b class="tf-no">${G.hist.length - G.okN} mal</b></span>`;
     const opts = q.opts.map((o, k) => {
       let cls = "tf-ans";
       if (locked) cls += k === q.right ? " tf-right" : k === G.ans ? " tf-wrong" : " tf-dim";
@@ -158,14 +165,14 @@
       ? `<div class="tf-panel"><p class="tf-fact"><b>${G.ans === q.right ? "+" + G.gain + " puntos. " : G.ans === -1 ? "Se acabó el tiempo. " : "Era: " + esc(q.ok) + ". "}</b>${esc(q.fact)}</p></div>`
       : "";
     return `<div class="tf tf-play" style="--cat:${pal}"><button class="tf-ghost tf-small tf-quit" data-act="tf-quit">Rendirse</button>${G.burst ? `<div class="tf-burst" style="color:${G.ans === q.right ? "var(--ok)" : "var(--bad)"}">${G.burst}</div>` : ""}
-      <div class="tf-hud"><span class="tf-chip">${Math.ceil(G.left)} s</span><div class="tf-progress">${prog}</div><div class="tf-score"><div class="tf-label">${LV[G.lvl].name}</div><span class="tf-display">${G.score}</span></div></div>
+      <div class="tf-hud"><span class="tf-chip">${Math.ceil(G.left)} s</span>${prog}<div class="tf-score"><div class="tf-label">${LV[G.lvl].name}</div><span class="tf-display">${G.score}</span></div></div>
       <div class="tf-timer ${G.left <= 5 && !locked ? "tf-low" : ""}"><div style="transform:scaleX(${Math.min(1, G.left / G.total)})"></div></div>
-      <div class="tf-panel tf-question">${streak}<span class="tf-qnum">${esc(catName(q.cat))} · ${G.i + 1}/${n}</span><h2>${esc(q.q)}</h2></div>
+      <div class="tf-panel tf-question">${streak}<span class="tf-qnum">${esc(catName(q.cat))} · #${G.i + 1}</span><h2>${esc(q.q)}</h2></div>
       <div class="tf-answers">${opts}</div>${foot}</div>`;
   }
 
   function result() {
-    const n = G.qs.length, pct = G.okN / n, pal = catColor(G.cat);
+    const n = G.hist.length, pct = G.okN / n, pal = catColor(G.cat);
     const k = T.counts(ALL, game(), G.cat, G.lvl);
     const miss = G.hist.filter(h => !h.ok).map(h => `<div><span class="tf-m tf-n">✗</span><span>${esc(h.q)}<small>Respuesta: ${esc(h.right)}</small></span></div>`).join("");
     return `<div class="tf tf-enter" style="--cat:${pal}"><div class="tf-panel tf-result">
@@ -173,8 +180,8 @@
       <div class="tf-label">${esc(catName(G.cat))} · ${LV[G.lvl].name}</div><div class="tf-rank">${esc(rankFor(pct, G.cat))}</div>
       <div class="tf-stats"><div class="tf-stat"><b>${G.score}</b><span class="tf-label">Puntos</span></div><div class="tf-stat"><b>${G.okN}/${n}</b><span class="tf-label">Aciertos</span></div><div class="tf-stat"><b>${G.bestStreak}</b><span class="tf-label">Mejor racha</span></div></div>
       ${miss ? `<div class="tf-review"><span class="tf-label">Para repasar</span>${miss}</div>` : ""}
-      <p class="tf-fact">${k.left > 0 ? "Te quedan " + k.left + " preguntas nuevas en este nivel." : "¡Completaste este nivel! Reinícialo o prueba otro."}</p>
-      <div class="tf-row">${k.left > 0 ? `<button class="tf-next" data-act="tf-go" data-lvl="${G.lvl}">Otra ronda</button>` : `<button class="tf-next" data-act="tf-cat" data-cat="${G.cat}">Niveles</button>`}<button class="tf-ghost" data-act="tf-home">Inicio</button></div></div></div>`;
+      <p class="tf-fact">${k.left > 0 ? "Te quedan " + k.left + " preguntas nuevas en este nivel." : "¡Viste todas las preguntas de este nivel! Reinícialo o prueba otro."}</p>
+      <div class="tf-row">${k.left > 0 ? `<button class="tf-next" data-act="tf-go" data-lvl="${G.lvl}">Seguir jugando</button>` : `<button class="tf-next" data-act="tf-cat" data-cat="${G.cat}">Niveles</button>`}<button class="tf-ghost" data-act="tf-home">Inicio</button></div></div></div>`;
   }
 
   /* ---------- API para app.js ---------- */
@@ -193,7 +200,7 @@
       case "tf-reset": T.reset(ALL, game(), G.cat, el.dataset.lvl); ctx.save(); ctx.toast("Nivel reiniciado."); break;
       case "tf-ans": answer(+el.dataset.i); return true;
       case "tf-next": next(); return true;
-      case "tf-quit": stop(); stopAdv(); G = { screen: "home" }; break;
+      case "tf-quit": end(); break;
       case "tf-mute": muted = !muted; store.set("tf.muted", muted ? "1" : "0"); break;
       default: return false;
     }
