@@ -1,7 +1,7 @@
 /* Servicio para usar SpiderFinance sin conexión. Sube VERSION al publicar cambios. */
-const VERSION = "sf-3.2.0";
+const VERSION = "sf-3.3.0";
 const SHELL = [
-  "./", "index.html", "style.css", "trivia.css", "trivia.js", "trivia/preguntas.js", "trivia/motor.js", "config.js", "tema.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
+  "./", "index.html", "style.css", "trivia.css", "trivia.js", "tour.js", "trivia/preguntas.js", "trivia/motor.js", "config.js", "tema.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
   "fonts/plus-jakarta-sans-latin-600-normal.woff2", "fonts/plus-jakarta-sans-latin-700-normal.woff2", "fonts/plus-jakarta-sans-latin-800-normal.woff2",
   "fonts/bangers-latin-400-normal.woff2", "fonts/rubik-latin-500-normal.woff2", "fonts/rubik-latin-700-normal.woff2", "fonts/rubik-latin-800-normal.woff2",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png", "assets/logo.png",

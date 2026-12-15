@@ -119,3 +119,13 @@ CREATE TABLE IF NOT EXISTS trivia_preguntas (
   rev       BIGINT NOT NULL,
   creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Confirmación del correo al registrarse: las cuentas existentes quedan confirmadas; las nuevas por correo empiezan sin confirmar.
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS verificado BOOLEAN NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS verificaciones (
+  usuario_id   BIGINT PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+  codigo_hash  TEXT NOT NULL,
+  expira_en    TIMESTAMPTZ NOT NULL,
+  intentos     INT NOT NULL DEFAULT 0,
+  creado_en    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

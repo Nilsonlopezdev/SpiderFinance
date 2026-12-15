@@ -85,7 +85,10 @@
     get user() { return auth && auth.usuario; },
     onChange(fn) { listeners.push(fn); },
 
-    register: (nombre, email, password) => raw("/api/auth/registro", { method: "POST", body: { nombre, email, password } }).then(start),
+    // Si el servidor pide confirmar el correo responde { pendiente: true } y todavía no hay sesión.
+    register: (nombre, email, password) => raw("/api/auth/registro", { method: "POST", body: { nombre, email, password } }).then(r => (r.pendiente ? r : start(r))),
+    verifyEmail: (email, codigo) => raw("/api/auth/verificar", { method: "POST", body: { email, codigo } }).then(start),
+    resendCode: email => raw("/api/auth/reenviar", { method: "POST", body: { email } }),
     forgot: email => raw("/api/auth/olvide", { method: "POST", body: { email } }),
     resetPassword: (email, codigo, password) => raw("/api/auth/restablecer", { method: "POST", body: { email, codigo, password } }).then(start),
     login: (email, password) => raw("/api/auth/login", { method: "POST", body: { email, password } }).then(start),

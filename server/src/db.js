@@ -21,15 +21,24 @@ export function createRepo(pool) {
     userByProvider: (provider, sub) =>
       one(`SELECT * FROM usuarios WHERE ${provider === "apple" ? "apple_sub" : "google_sub"} = $1`, [sub]),
 
-    createUser: ({ email, nombre = "", passwordHash = null, googleSub = null, appleSub = null }) =>
+    createUser: ({ email, nombre = "", passwordHash = null, googleSub = null, appleSub = null, verificado = true }) =>
       one(
-        `INSERT INTO usuarios (email, nombre, password_hash, google_sub, apple_sub)
-         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-        [email, nombre, passwordHash, googleSub, appleSub]
+        `INSERT INTO usuarios (email, nombre, password_hash, google_sub, apple_sub, verificado)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [email, nombre, passwordHash, googleSub, appleSub, verificado]
       ),
+    /* ---------- confirmar correo ---------- */
+    saveVerif: (usuarioId, codigoHash, expiraEn) => pool.query(
+      `INSERT INTO verificaciones (usuario_id, codigo_hash, expira_en, intentos, creado_en) VALUES ($1, $2, $3, 0, now())
+       ON CONFLICT (usuario_id) DO UPDATE SET codigo_hash = $2, expira_en = $3, intentos = 0, creado_en = now()`, [usuarioId, codigoHash, expiraEn]),
+    getVerif: usuarioId => one("SELECT * FROM verificaciones WHERE usuario_id = $1", [usuarioId]),
+    bumpVerif: usuarioId => pool.query("UPDATE verificaciones SET intentos = intentos + 1 WHERE usuario_id = $1", [usuarioId]),
+    markVerified: async usuarioId => { await pool.query("DELETE FROM verificaciones WHERE usuario_id = $1", [usuarioId]); return one("UPDATE usuarios SET verificado = true WHERE id = $1 RETURNING *", [usuarioId]); },
+    updatePending: (id, nombre, passwordHash) => one("UPDATE usuarios SET nombre = $2, password_hash = $3 WHERE id = $1 AND NOT verificado RETURNING *", [id, nombre, passwordHash]),
+    purgeUnverified: () => pool.query("DELETE FROM usuarios WHERE NOT verificado AND creado_en < now() - interval '3 days'"),
 
     linkProvider: (id, provider, sub) =>
-      one(`UPDATE usuarios SET ${provider === "apple" ? "apple_sub" : "google_sub"} = $2 WHERE id = $1 RETURNING *`, [id, sub]),
+      one(`UPDATE usuarios SET ${provider === "apple" ? "apple_sub" : "google_sub"} = $2, verificado = true WHERE id = $1 RETURNING *`, [id, sub]),
 
     touchUser: id => pool.query("UPDATE usuarios SET ultimo_acceso = now(), ultimo_visto = now() WHERE id = $1", [id]),
     setPassword: (id, hash) => pool.query("UPDATE usuarios SET password_hash = $2 WHERE id = $1", [id, hash]),
