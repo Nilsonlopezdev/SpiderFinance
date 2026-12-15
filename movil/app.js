@@ -210,6 +210,36 @@ function etapasOverlay(first) {
   back.addEventListener("change", warn);
   document.body.appendChild(back);
 }
+/** Aviso en medio de la pantalla: el día antes de que cierre la etapa, y cuando hay un sobrante por decidir. */
+function stageNotice() {
+  if (nStages() < 2 || !db.etapas.listo || $("#etapas-ob") || $("#stage-msg") || st.page === "auth") return;
+  const t = today(), tom = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1), cur = curStage();
+  try { if (!localStorage.getItem("sf.tour")) return; } catch (e) { return; } // primero el tutorial
+  const carry = C_.pendingCarry(db, t);
+  let html = "", mark = "";
+  if (carry) {
+    const pos = carry.result > 0;
+    mark = "c" + carry.key;
+    html = `<h2>Cerró la etapa ${carry.stage + 1}</h2><p>${pos ? `Te sobraron <b>${money(carry.result)}</b>. ¿Quieres ahorrarlo y pasarlo a esta etapa? Se crea como ingreso "Sobrante de la etapa anterior".` : carry.result < 0 ? `Quedó un faltante de <b>${money(-carry.result)}</b>. Revisa que todo esté anotado.` : "Quedaste al ras en la etapa anterior."}</p>
+      <div class="modal-acts">${pos ? `<button class="btn sec2" data-sm="no">Ahora no</button><button class="btn" data-sm="pasar">Sí, pasarlo</button>` : `<button class="btn" data-sm="no">Entendido</button>`}</div>`;
+  } else if (C_.stageOfDay(db.etapas.starts, tom.getDate()) !== cur && (() => { const x = C_.monthData(db, nowKey(), cur); return x.income > 0 || x.obligations > 0; })()) {
+    const d = C_.monthData(db, nowKey(), cur);
+    mark = "d" + isoDate();
+    html = `<h2>Mañana termina tu etapa ${cur + 1}</h2><p>Asegúrate de tener todos tus gastos al día. Ahora mismo te quedan <b>${money(d.result)}</b> en esta etapa.</p>
+      <div class="modal-acts"><button class="btn sec2" data-sm="no">Más tarde</button><button class="btn" data-sm="gastos">Revisar gastos</button></div>`;
+  }
+  if (!html || ls.get("sf.aviso") === mark) return;
+  const back = document.createElement("div"); back.id = "stage-msg"; back.className = "modal-back";
+  back.innerHTML = `<div class="modal ob" role="dialog" aria-modal="true">${html}</div>`;
+  back.addEventListener("click", e => {
+    const a = e.target.closest("[data-sm]"); if (!a && e.target !== back) return;
+    ls.set("sf.aviso", mark); back.remove();
+    if (a && a.dataset.sm === "pasar") { C_.resolveCarry(db, carry, true, t); save(); toast("Sobrante pasado a esta etapa."); rerender(); }
+    else if (a && a.dataset.sm === "no" && carry) { C_.resolveCarry(db, carry, false, t); save(); rerender(); }
+    else if (a && a.dataset.sm === "gastos") setHash("obligaciones");
+  });
+  document.body.appendChild(back);
+}
 function maybeOnboard() {
   if (!db.etapas.listo && (ready || sync.version > 0)) etapasOverlay(true);
 }
@@ -809,7 +839,7 @@ function render() {
   const first = $("#view .field"); if (first && st.form && st.focus) { first.focus({ preventScroll: false }); st.focus = false; }
   if (auth) mountGoogleButton();
   applyTypeState();
-  if (!auth) maybeOnboard();
+  if (!auth) { maybeOnboard(); stageNotice(); }
   if (!auth && st.page === "inicio" && db.etapas.listo) window.SFTour.maybe();
 }
 /** Los montos grandes suben desde cero al entrar a una pantalla (solo en nivel "Divertidas"). */
