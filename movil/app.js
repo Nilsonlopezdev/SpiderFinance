@@ -359,11 +359,7 @@ const IDEAS = {
 };
 const chip = (act, attrs, inner, on) => `<button type="button" class="chip${on ? " on" : ""}" data-act="${act}" ${attrs} aria-pressed="${on ? "true" : "false"}">${inner}</button>`;
 
-function defaultDay() {
-  const v = viewStage();
-  if (v === null || v === undefined) return st.month === nowKey() ? today().getDate() : 1;
-  return st.month === nowKey() && curStage() === v ? today().getDate() : db.etapas.starts[v];
-}
+function defaultDay() { return st.month === nowKey() ? today().getDate() : 1; }
 function formHtml(kind, color) {
   const f = st.form, inc = kind === "income", edit = f.mode === "edit";
   const title = edit ? "Modificar movimiento" : inc ? "Nuevo ingreso" : "Nuevo gasto";
@@ -412,14 +408,13 @@ function burst(kind) {
 }
 
 function viewRecords(kind) {
-  const inc = kind === "income", d = viewData(), color = inc ? C.green : C.red;
+  const inc = kind === "income", d = monthData(st.month), color = inc ? C.green : C.red;
   const total = inc ? d.income : d.obligations, a = inc ? d.fixed_total : d.rec_total, b = inc ? d.extra_total : d.one_total;
   const n1 = inc ? "Fijos mensuales" : "Recurrentes", n2 = inc ? "Adicionales" : "Puntuales";
   const share = total ? a / total : 0;
   const adding = st.form && st.form.mode === "add" && st.form.kind === kind;
   const lists = [[n1, inc ? d.fixed : d.recurring, true], [n2, inc ? d.extras : d.oneoffs, false]];
   return `<section class="page">${secTitle(inc ? "Ingresos" : "Obligaciones", "Administra tus movimientos. Editar un recurrente aplica desde el próximo mes; al quitarlo eliges desde cuándo.", inc ? "seccion_ingresos" : "seccion_obligaciones")}
-  ${stageTabs()}
   <div class="kpis">${kpi("Total del mes", money(total), color)}${kpi(n1, money(a))}${kpi(n2, money(b))}</div>
   <div class="card flat"><div class="row"><h3 class="sp" style="margin:0">Composición del mes</h3><b class="small">${total ? `${Math.round(share * 100)}% · ${Math.round((1 - share) * 100)}%` : "Sin movimientos"}</b></div><div style="margin-top:10px">${bar(total ? share : 0, color)}</div></div>
   <button class="btn block ${adding ? "sec2" : ""}" data-act="add" data-kind="${kind}">${adding ? "✕  Cerrar formulario" : "+  Agregar " + (inc ? "ingreso" : "gasto u obligación")}</button>
