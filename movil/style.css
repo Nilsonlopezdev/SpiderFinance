@@ -486,3 +486,5 @@ body.tour-on{overflow:hidden}
 .modal.ob .row{gap:10px;align-items:flex-end}
 .modal.ob label.opt{display:flex;gap:8px;align-items:center;margin-top:10px}
 .modal.ob .chip{text-align:left;align-items:flex-start}.modal.ob .chip small{text-align:left}
+.seg.stg{display:grid;grid-template-columns:1fr 1fr}
+.seg.stg button:last-child{grid-column:1/-1;width:60%;justify-self:center}

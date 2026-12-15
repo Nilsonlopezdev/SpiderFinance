@@ -156,7 +156,7 @@ const viewData = () => C_.monthData(db, st.month, viewStage());
 const stageName = i => `Etapa ${i + 1} · ${C_.stageDays(db.etapas.starts, i)}`;
 function stageTabs() {
   if (nStages() < 2) return "";
-  const v = viewStage(), tabs = [[0, "Etapa 1", C_.stageDays(db.etapas.starts, 0)], [1, "Etapa 2", C_.stageDays(db.etapas.starts, 1)], [null, "Mes", "completo"]];
+  const v = viewStage(), tabs = [[0, "Etapa 1", C_.stageDays(db.etapas.starts, 0)], [1, "Etapa 2", C_.stageDays(db.etapas.starts, 1)], [null, "Mes completo", "todas las etapas"]];
   return `<div class="seg stg" role="tablist" aria-label="Etapa del mes">${tabs.map(([i, t, s]) => `<button role="tab" aria-selected="${v === i}" data-act="stage" data-val="${i === null ? "all" : i}"><b>${t}</b><small>${s}</small></button>`).join("")}</div>`;
 }
 let ready = !ACC.enabled; // con cuenta, no se pregunta cómo organizar el mes hasta traer lo del servidor
@@ -348,7 +348,7 @@ function recCard(rec, kind, recurrent, total, color) {
       : `<button class="btn sm danger" data-act="ask" data-kind="${kind}" data-id="${rec.id}" data-rec="0">Eliminar</button>`;
   const endTag = recurrent && rec.end ? (rec.end === st.month ? ` <span class="tag">Termina este mes</span>` : ` <span class="tag">Hasta ${label(rec.end)}</span>`) : "";
   const editing = st.form && st.form.mode === "edit" && st.form.id === rec.id && st.form.kind === kind;
-  return `<div class="card rec flat" style="--c:${color}"><div class="row"><div class="sp"><div class="t">${esc(rec.concept)}${endTag}</div><div class="small muted">${pct}% del total${nStages() > 1 ? ` · día ${rec.day || 1}` : ""}</div></div><div class="a">${money(rec.amount)}</div></div>
+  return `<div class="card rec flat" style="--c:${color}"><div class="row"><div class="sp"><div class="t">${esc(rec.concept)}${endTag}</div><div class="small muted">${pct}% del total${nStages() > 1 ? ` · Etapa ${C_.stageOfDay(db.etapas.starts, rec.day || 1) + 1}` : ""}</div></div><div class="a">${money(rec.amount)}</div></div>
     ${editing ? formHtml(kind, color) : `<div class="acts">${acts}</div>`}</div>`;
 }
 
@@ -380,7 +380,7 @@ function formHtml(kind, color) {
     <label class="lbl" for="f-amount">Valor</label>
     <div class="money"><span aria-hidden="true">$</span><input class="field" id="f-amount" placeholder="0" inputmode="decimal" value="${edit ? esc(f.amount) : ""}" autocomplete="off"></div>
     <div class="preview" id="f-preview" aria-live="polite"></div>
-    ${nStages() > 1 ? `<label class="lbl" for="f-day">Día del mes en que ${inc ? "llega" : "se paga"}</label><select class="field" id="f-day" aria-label="Día del mes">${dayOptions(edit ? f.day : defaultDay())}</select>` : ""}
+    ${nStages() > 1 ? (() => { const cur = edit ? C_.stageOfDay(db.etapas.starts, f.day) : C_.stageOfDay(db.etapas.starts, defaultDay()); return `<div class="lbl">Etapa en que ${inc ? "llega" : "se paga"}</div><input type="hidden" id="f-day" value="${db.etapas.starts[cur]}"><div class="chips">${db.etapas.starts.map((d, i) => chip("chip-stage", `data-val="${d}"`, `Etapa ${i + 1} · ${C_.stageDays(db.etapas.starts, i)}`, i === cur)).join("")}</div>`; })() : ""}
     ${edit ? "" : `<input type="hidden" id="f-type" value="${types[0][0]}"><input type="hidden" id="f-start" value="Mes actual">
     <div class="lbl">Frecuencia</div>
     <div class="types">${types.map(([v, ic, t, d], i) => chip("chip-type", `data-val="${v}"`, `<span class="big-e">${ico(ic)}</span><b>${t}</b><small>${d}</small>`, i === 0)).join("")}</div>
@@ -939,6 +939,7 @@ document.addEventListener("click", async e => {
     case "chip-concept": { $("#f-concept").value = b.dataset.val; pick(b); $("#f-concept").focus(); break; }
     case "chip-goal": { $("#g-name").value = b.dataset.val; pick(b); $("#g-name").focus(); break; }
     case "chip-type": $("#f-type").value = b.dataset.val; pick(b); applyTypeState(); break;
+    case "chip-stage": $("#f-day").value = b.dataset.val; pick(b); break;
     case "chip-start": $("#f-start").value = b.dataset.val; pick(b); break;
     case "add": st.form = st.form && st.form.mode === "add" && st.form.kind === kind ? null : { mode: "add", kind }; st.confirm = null; st.focus = true; rerender(); break;
     case "edit-rec": {
