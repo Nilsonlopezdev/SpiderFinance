@@ -22,9 +22,33 @@
   const isoDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
   /* ---------- documento de datos ---------- */
-  const blank = () => ({ seq: 1, rec: { income: [], obligation: [] }, one: { income: [], obligation: [] }, goals: [], settings: { ...DEFAULTS }, game: { r: {}, t: {}, best: 0, played: 0 } });
+  const blank = () => ({ seq: 1, rec: { income: [], obligation: [] }, one: { income: [], obligation: [] }, goals: [], settings: { ...DEFAULTS }, etapas: { starts: [1], listo: false, cerradas: {} }, game: { r: {}, t: {}, best: 0, played: 0 } });
 
   /** Completa un documento leído de almacenamiento o del servidor con lo que le falte. */
+  /** Etapas del mes: `starts` son los días en que empieza cada etapa (1 = mes completo, 2 = por etapas). */
+  function cleanEtapas(e) {
+    const o = e && typeof e === "object" ? e : {};
+    let s = Array.isArray(o.starts) ? [...new Set(o.starts.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 31))].sort((a, b) => a - b).slice(0, 2) : [];
+    if (!s.length) s = [1];
+    const c = {};
+    if (o.cerradas && typeof o.cerradas === "object") for (const k of Object.keys(o.cerradas).slice(0, 400)) if (o.cerradas[k]) c[k] = 1;
+    return { starts: s, listo: o.listo === true, cerradas: c };
+  }
+  const nStages = db => db.etapas.starts.length;
+  /** Etapa a la que pertenece un día del mes. Con inicios [16, 30]: 16–29 es la etapa 0 y 30–15 la etapa 1. */
+  function stageOfDay(starts, day) {
+    let idx = -1;
+    starts.forEach((s, i) => { if (s <= day) idx = i; });
+    return idx < 0 ? starts.length - 1 : idx;
+  }
+  /** Texto de los días de una etapa, p. ej. "1–15", "16–fin" o "30–15". */
+  function stageDays(starts, i) {
+    if (starts.length < 2) return "Todo el mes";
+    const a = starts[i], b = starts[(i + 1) % starts.length], end = b - 1 === 0 ? "fin" : b - 1;
+    return `${a}–${end}`;
+  }
+  const dayOfDate = iso => { const n = Number(String(iso || "").slice(8, 10)); return n >= 1 && n <= 31 ? n : 1; };
+
   function normalize(d) {
     const b = blank();
     if (!d || typeof d !== "object") return b;
@@ -34,6 +58,7 @@
       one: { income: (d.one && d.one.income) || [], obligation: (d.one && d.one.obligation) || [] },
       goals: (d.goals || []).map(g => ({ ...g, rules: Array.isArray(g.rules) ? g.rules : [], log: Array.isArray(g.log) ? g.log : [] })),
       settings: { ...DEFAULTS, ...(d.settings || {}) },
+      etapas: cleanEtapas(d.etapas),
       game: d.game && typeof d.game === "object" && !Array.isArray(d.game) ? d.game : b.game, // el minijuego lo ordena trivia/motor.js
     };
   }
@@ -47,37 +72,40 @@
     for (const r of db.rec[kind]) {
       if (r.start > month || (r.end && r.end < month)) continue;
       const v = r.versions.find(v => v.from <= month && (!v.to || v.to >= month));
-      if (v) out.push({ id: r.id, concept: v.concept, amount: v.amount, end: r.end || null });
+      if (v) out.push({ id: r.id, concept: v.concept, amount: v.amount, end: r.end || null, day: r.day || 1 });
     }
     return out;
   }
 
-  function monthData(db, month) {
-    const fixed = activeRecurring(db, "income", month), recurring = activeRecurring(db, "obligation", month);
-    const extras = db.one.income.filter(x => x.month === month).sort((a, b) => b.id - a.id);
-    const oneoffs = db.one.obligation.filter(x => x.month === month).sort((a, b) => b.id - a.id);
+  /** Totales de un mes. Con `stage` (número) solo cuenta lo que cae en esa etapa; sin él, el mes completo. */
+  function monthData(db, month, stage = null) {
+    const starts = db.etapas.starts, cut = stage !== null && stage !== undefined && starts.length > 1;
+    const inStage = day => !cut || stageOfDay(starts, day || 1) === stage;
+    const fixed = activeRecurring(db, "income", month).filter(x => inStage(x.day)), recurring = activeRecurring(db, "obligation", month).filter(x => inStage(x.day));
+    const extras = db.one.income.filter(x => x.month === month && inStage(x.day)).sort((a, b) => b.id - a.id);
+    const oneoffs = db.one.obligation.filter(x => x.month === month && inStage(x.day)).sort((a, b) => b.id - a.id);
     const sum = a => a.reduce((t, x) => t + x.amount, 0);
     const fixed_total = sum(fixed), extra_total = sum(extras), rec_total = sum(recurring), one_total = sum(oneoffs);
     const income = fixed_total + extra_total;
     const goals = activeGoals(db);
-    const ahorro_auto = goals.reduce((t, g) => t + autoAmountIn(db, g, month), 0);
-    const ahorro_manual = goals.reduce((t, g) => t + (g.log || []).filter(x => x.month === month).reduce((a, x) => a + x.amount, 0), 0);
+    const ahorro_auto = goals.reduce((t, g) => t + autoAmountIn(db, g, month, cut ? stage : null), 0);
+    const ahorro_manual = goals.reduce((t, g) => t + (g.log || []).filter(x => x.month === month && inStage(dayOfDate(x.date))).reduce((a, x) => a + x.amount, 0), 0);
     const ahorro = ahorro_auto + ahorro_manual;
     // El ahorro cuenta como gasto: sube las obligaciones y baja el resultado (un retiro lo devuelve).
     const obligations = Math.max(rec_total + one_total + ahorro, 0), result = income - obligations;
     return { fixed, extras, recurring, oneoffs, fixed_total, extra_total, rec_total, one_total, income, obligations, result, ahorro_auto, ahorro_manual, ahorro, available: result };
   }
 
-  function addRecurring(db, kind, concept, amount, start, duration) {
+  function addRecurring(db, kind, concept, amount, start, duration, day = 1) {
     const end = duration ? addMonths(start, duration - 1) : null;
     const id = nid(db);
-    db.rec[kind].push({ id, start, end, versions: [{ concept, amount, from: start, to: end }] });
+    db.rec[kind].push({ id, start, end, day: cleanDay(day), versions: [{ concept, amount, from: start, to: end }] });
     return id;
   }
 
-  function addMonthly(db, kind, month, concept, amount, date) {
+  function addMonthly(db, kind, month, concept, amount, date, day = null) {
     const id = nid(db);
-    db.one[kind].push({ id, month, concept, amount, date });
+    db.one[kind].push({ id, month, concept, amount, date, day: cleanDay(day === null ? dayOfDate(date) : day) });
     return id;
   }
 
@@ -90,9 +118,10 @@
   }
 
   /** Cambia concepto y valor desde `effective`, respetando la fecha final original. */
-  function editRecurring(db, kind, id, concept, amount, effective) {
+  function editRecurring(db, kind, id, concept, amount, effective, day = null) {
     const r = db.rec[kind].find(x => x.id === id);
     if (!r || (r.end && r.end < effective)) return false;
+    if (day !== null) r.day = cleanDay(day);
     closeVersions(r, effective);
     r.versions.push({ concept, amount, from: effective, to: r.end });
     return true;
@@ -109,6 +138,51 @@
   }
 
   function deleteMonthly(db, kind, id) { db.one[kind] = db.one[kind].filter(x => x.id !== id); }
+
+  const cleanDay = d => { const n = Math.round(Number(d)); return n >= 1 && n <= 31 ? n : 1; };
+
+  /** Borra lo del mes `month` para poder reorganizarlo por etapas: movimientos puntuales, aportes de ahorro de ese mes
+      y los recurrentes y descuentos automáticos desde ese mes en adelante. Los meses anteriores no cambian. */
+  function clearMonth(db, month) {
+    for (const k of ["income", "obligation"]) {
+      db.one[k] = db.one[k].filter(x => x.month !== month);
+      db.rec[k] = db.rec[k].filter(r => r.start < month);
+      for (const r of db.rec[k]) if (!r.end || r.end >= month) { closeVersions(r, month); r.end = prevM(month); }
+    }
+    for (const g of db.goals) { g.log = (g.log || []).filter(x => x.month !== month); closeRules(g, month); }
+    db.etapas.cerradas = {};
+  }
+
+  /** Guarda cómo organiza el mes la persona. Devuelve true si hubo que borrar el mes actual. */
+  function setStages(db, starts, month) {
+    const nuevo = cleanEtapas({ starts }).starts, viejo = db.etapas.starts;
+    const cambia = nuevo.length > 1 && (nuevo.length !== viejo.length || nuevo.some((s, i) => s !== viejo[i]));
+    const borrar = db.etapas.listo && cambia;
+    if (borrar) clearMonth(db, month);
+    db.etapas.starts = nuevo; db.etapas.listo = true; if (!borrar) db.etapas.cerradas = {};
+    return borrar;
+  }
+
+  /** Etapa anterior a (mes, i). */
+  const prevStage = (db, month, i) => (i > 0 ? { month, i: i - 1 } : { month: prevM(month), i: nStages(db) - 1 });
+  const stageKey = (month, i) => `${month}:${i}`;
+
+  /** Sobrante (o faltante) de la etapa que acaba de cerrar y todavía no se ha revisado. Solo con 2 etapas. */
+  function pendingCarry(db, today = new Date()) {
+    if (!db.etapas.listo || nStages(db) < 2) return null;
+    const month = keyOf(today), cur = stageOfDay(db.etapas.starts, today.getDate());
+    const p = prevStage(db, month, cur), key = stageKey(p.month, p.i);
+    if (db.etapas.cerradas[key]) return null;
+    const d = monthData(db, p.month, p.i);
+    if (!d.income && !d.obligations) return null;
+    return { key, month: p.month, stage: p.i, result: d.result, toMonth: month, toStage: cur, label: stageDays(db.etapas.starts, p.i) };
+  }
+  /** Responde al aviso. `pasar` crea el ingreso "Sobrante de la etapa anterior" en la etapa actual. */
+  function resolveCarry(db, carry, pasar, today = new Date()) {
+    db.etapas.cerradas[carry.key] = 1;
+    if (pasar && carry.result > 0) return addMonthly(db, "income", carry.toMonth, "Sobrante de la etapa anterior", carry.result, isoDate(today), db.etapas.starts[carry.toStage]);
+    return null;
+  }
 
   /** Borra todos los registros y objetivos. Conserva los ajustes. */
   function deleteAll(db) {
@@ -135,12 +209,13 @@
   }
 
   /** Dinero que el descuento automático de una meta aparta en un mes (nunca más que el ingreso elegido). */
-  function autoAmountIn(db, g, month) {
+  function autoAmountIn(db, g, month, stage = null) {
     let total = 0;
     for (const r of g.rules || []) {
       if (r.from > month || (r.to && r.to < month)) continue;
       const inc = activeRecurring(db, "income", month).find(x => x.id === r.incomeId);
-      if (inc) total += Math.min(r.amount, inc.amount);
+      // el descuento cae en la etapa del ingreso del que sale
+      if (inc && (stage === null || stageOfDay(db.etapas.starts, inc.day) === stage)) total += Math.min(r.amount, inc.amount);
     }
     return total;
   }
@@ -272,6 +347,7 @@
     blank, normalize, hasRecords, animLevel,
     activeRecurring, monthData, addRecurring, addMonthly, editRecurring, deactivateRecurring, deleteMonthly, deleteAll,
     addGoal, contribute, removeGoal, activeGoals, goalSaved, withdraw, setAuto, stopAuto, currentRule, allocated, autoAmountIn, monthsToGoal, suggestions,
+    cleanEtapas, nStages, stageOfDay, stageDays, dayOfDate, clearMonth, setStages, pendingCarry, resolveCarry,
     history, status, ratioOf, streakInfo, streakDays, alertsOf, money, parseAmount,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

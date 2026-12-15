@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.3.0";
+const VERSION = "3.4.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -82,6 +82,7 @@ async function pull() {
   } catch (e) {
     sync.state = e.status === 0 ? "offline" : e.status === 401 ? sync.state : "error";
   }
+  ready = true;
   paintSync();
   rerender();
 }
@@ -143,6 +144,75 @@ const isoDate = () => C_.isoDate(today());
 
 /* ---------- atajos a la lógica (core.js) ---------- */
 const monthData = month => C_.monthData(db, month);
+/* Etapas: st.stage es undefined (automático), null (mes completo) o el número de etapa que se está viendo. */
+const nStages = () => C_.nStages(db);
+const curStage = () => C_.stageOfDay(db.etapas.starts, today().getDate());
+function viewStage() {
+  if (nStages() < 2) return null;
+  if (st.stage !== undefined) return st.stage;
+  return st.month === nowKey() ? curStage() : null;
+}
+const viewData = () => C_.monthData(db, st.month, viewStage());
+const stageName = i => `Etapa ${i + 1} · ${C_.stageDays(db.etapas.starts, i)}`;
+function stageTabs() {
+  if (nStages() < 2) return "";
+  const v = viewStage(), tabs = [[0, "Etapa 1", C_.stageDays(db.etapas.starts, 0)], [1, "Etapa 2", C_.stageDays(db.etapas.starts, 1)], [null, "Mes", "completo"]];
+  return `<div class="seg stg" role="tablist" aria-label="Etapa del mes">${tabs.map(([i, t, s]) => `<button role="tab" aria-selected="${v === i}" data-act="stage" data-val="${i === null ? "all" : i}"><b>${t}</b><small>${s}</small></button>`).join("")}</div>`;
+}
+let ready = !ACC.enabled; // con cuenta, no se pregunta cómo organizar el mes hasta traer lo del servidor
+const dayOptions = sel => Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${i + 1 === sel ? "selected" : ""}>${i + 1}</option>`).join("");
+function carryCard() {
+  const c = C_.pendingCarry(db, today()); if (!c) return "";
+  const pos = c.result > 0, goal = C_.activeGoals(db)[0];
+  return `<div class="card carry"><h3>Cerró la etapa ${c.stage + 1} (${C_.stageDays(db.etapas.starts, c.stage)})</h3>
+    <div class="small muted">${pos ? `Te sobraron <b>${money(c.result)}</b>. Revisa que tus gastos estén al día y decide qué hacer con ese dinero.` : c.result < 0 ? `Quedó un faltante de <b>${money(-c.result)}</b>. Revisa que todo esté bien anotado.` : "Quedaste al ras. Revisa que tus gastos estén al día."}</div>
+    <div class="acts">${pos ? `<button class="btn sm" data-act="carry" data-val="pasar">Pasarlo a esta etapa</button>${goal ? `<button class="btn sm sec2" data-act="carry" data-val="ahorrar">Ahorrarlo</button>` : ""}` : ""}<button class="btn sm sec2" data-act="carry" data-val="no">${pos ? "No, gracias" : "Entendido"}</button></div></div>`;
+}
+function etapasOverlay(first) {
+  if ($("#etapas-ob")) return;
+  const s = db.etapas.starts, two = s.length > 1;
+  const back = document.createElement("div"); back.id = "etapas-ob"; back.className = "modal-back";
+  back.innerHTML = `<div class="modal ob" role="dialog" aria-modal="true" aria-labelledby="ob-t">
+    <h2 id="ob-t">${first ? "¿Cómo organizas tu mes?" : "Organización del mes"}</h2>
+    <p>${first ? "Elige cómo cobras y pagas. Podrás cambiarlo en Ajustes." : "Cambia cómo se divide tu mes."}</p>
+    <div class="types">
+      <button type="button" class="chip ${two ? "" : "on"}" data-ob="1" aria-pressed="${!two}"><b>Mensual</b><small>Un solo periodo</small></button>
+      <button type="button" class="chip ${two ? "on" : ""}" data-ob="2" aria-pressed="${two}"><b>Por etapas</b><small>Quincenal: dos periodos</small></button></div>
+    <div id="ob-days" ${two ? "" : "hidden"}>
+      <p class="small muted">¿En qué día del mes empieza cada etapa? Ej.: 1 y 16, o 30 y 16.</p>
+      <div class="row"><div class="sp"><label class="lbl" for="ob-a">Etapa 1 desde el día</label><select class="field" id="ob-a">${dayOptions(s[0] || 1)}</select></div>
+      <div class="sp"><label class="lbl" for="ob-b">Etapa 2 desde el día</label><select class="field" id="ob-b">${dayOptions(s[1] || 16)}</select></div></div></div>
+    ${first ? "" : `<div class="modal-tip" id="ob-warn" hidden><b>Se borra el mes actual</b><span>Al cambiar la división se eliminan los ingresos, gastos y aportes de ahorro de ${label(nowKey())} y los recurrentes desde este mes, porque no se sabría en qué etapa va cada peso. Los meses anteriores no cambian. No hay respaldo.</span></div>
+    <label class="opt" id="ob-conf" hidden><input type="checkbox" id="ob-ok"> <span>Entiendo que se borra el mes actual</span></label>`}
+    <div class="err" id="ob-err" role="alert"></div>
+    <div class="modal-acts">${first ? "" : `<button type="button" class="btn sec2" data-obact="cancel">Cancelar</button>`}<button type="button" class="btn" data-obact="save">${first ? "Continuar" : "Guardar"}</button></div></div>`;
+  let two2 = two;
+  const read = () => { const a = Number($("#ob-a").value), b = Number($("#ob-b").value); return two2 ? [a, b] : [1]; };
+  const warn = () => {
+    if (first) return;
+    const n = C_.cleanEtapas({ starts: read() }).starts, o = db.etapas.starts;
+    const changes = n.length > 1 && (n.length !== o.length || n.some((v, i) => v !== o[i])) && db.etapas.listo;
+    $("#ob-warn").hidden = !changes; $("#ob-conf").hidden = !changes;
+  };
+  back.addEventListener("click", e => {
+    const t = e.target.closest("[data-ob]"), a = e.target.closest("[data-obact]");
+    if (t) { two2 = t.dataset.ob === "2"; back.querySelectorAll("[data-ob]").forEach(x => { const on = x === t; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); }); $("#ob-days").hidden = !two2; warn(); return; }
+    if (!a) return;
+    if (a.dataset.obact === "cancel") return back.remove();
+    const starts = read(), n = C_.cleanEtapas({ starts }).starts;
+    if (two2 && n.length < 2) { $("#ob-err").textContent = "Elige dos días distintos para las dos etapas."; return; }
+    const o = db.etapas.starts, changes = db.etapas.listo && n.length > 1 && (n.length !== o.length || n.some((v, i) => v !== o[i]));
+    if (changes && !$("#ob-ok").checked) { $("#ob-err").textContent = "Marca la casilla para confirmar que se borra el mes actual."; return; }
+    const wiped = C_.setStages(db, n, nowKey());
+    st.stage = undefined; st.form = null; save(); back.remove(); rerender();
+    if (wiped) toast("Mes reorganizado. Se borraron los datos del mes actual.");
+  });
+  back.addEventListener("change", warn);
+  document.body.appendChild(back);
+}
+function maybeOnboard() {
+  if (!db.etapas.listo && (ready || sync.version > 0)) etapasOverlay(true);
+}
 const activeRecurring = (kind, month) => C_.activeRecurring(db, kind, month);
 const history = (n = 18) => C_.history(db, nowKey(), n);
 const status = C_.status, ratioOf = C_.ratioOf;
@@ -197,7 +267,7 @@ const bar = (ratio, color) => `<div class="bar"><i data-w="${Math.max(0, Math.mi
 const backBtn = () => `<button class="back" data-act="go" data-to="mas">${ico("back")} Más</button>`;
 
 function viewInicio() {
-  const d = monthData(st.month), ratio = ratioOf(d), has = d.income > 0 || d.obligations > 0;
+  const d = viewData(), ratio = ratioOf(d), has = d.income > 0 || d.obligations > 0;
   const state = has ? status(d.result) : "SIN DATOS";
   const accent = state === "POSITIVO" ? C.green : state === "NEGATIVO" ? C.red : C.blue;
   const art = { POSITIVO: "estado_sobra_dinero", NEGATIVO: "estado_falta_dinero", NEUTRO: "estado_al_ras", "SIN DATOS": "estado_sin_datos" }[state];
@@ -205,14 +275,16 @@ function viewInicio() {
   const [sState, sCount] = streakInfo(), days = streakDays(sCount), found = alertsOf(d, ratio);
   const R = 88, CIRC = 2 * Math.PI * R;
   const first = ACC.user && ACC.user.nombre ? esc(ACC.user.nombre.split(" ")[0]) : "";
+  const vs = viewStage();
   return `<section class="page">
-  ${first ? `<div class="hello"><span>Hola, <b>${first}</b></span><small>Así va tu mes.</small></div>` : ""}
+  ${first ? `<div class="hello"><span>Hola, <b>${first}</b></span><small>${vs === null || vs === undefined ? "Así va tu mes." : "Así va tu " + stageName(vs).toLowerCase().replace(" ·", " (") + ")."}</small></div>` : ""}
+  ${stageTabs()}${carryCard()}
   <div class="hero" style="--c:${accent}">
     <svg class="ring" viewBox="0 0 200 200"><circle class="ring-track" cx="100" cy="100" r="${R}"/>
       <circle class="ring-prog" cx="100" cy="100" r="${R}" transform="rotate(-90 100 100)" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC}" data-ring="${ratio}" data-circ="${CIRC}"/></svg>
     <div class="glow"></div>
     <div class="art">${img(art, "", "Estado financiero")}</div>
-    <div class="plaque"><small>RESULTADO DEL MES</small><b>${cap[0]}</b><span>${cap[1]}</span></div>
+    <div class="plaque"><small>${vs === null || vs === undefined ? "RESULTADO DEL MES" : "RESULTADO DE LA ETAPA " + (vs + 1)}</small><b>${cap[0]}</b><span>${cap[1]}</span></div>
   </div>
   <div class="pill">${ico("flame")}<div><b>Racha: ${days} día${days === 1 ? "" : "s"}</b><small>${days ? "¡Sigue así!" : "¡Tú puedes lograrlo!"}</small></div></div>
 
@@ -246,7 +318,7 @@ function recCard(rec, kind, recurrent, total, color) {
       : `<button class="btn sm danger" data-act="ask" data-kind="${kind}" data-id="${rec.id}" data-rec="0">Eliminar</button>`;
   const endTag = recurrent && rec.end ? (rec.end === st.month ? ` <span class="tag">Termina este mes</span>` : ` <span class="tag">Hasta ${label(rec.end)}</span>`) : "";
   const editing = st.form && st.form.mode === "edit" && st.form.id === rec.id && st.form.kind === kind;
-  return `<div class="card rec flat" style="--c:${color}"><div class="row"><div class="sp"><div class="t">${esc(rec.concept)}${endTag}</div><div class="small muted">${pct}% del total del mes</div></div><div class="a">${money(rec.amount)}</div></div>
+  return `<div class="card rec flat" style="--c:${color}"><div class="row"><div class="sp"><div class="t">${esc(rec.concept)}${endTag}</div><div class="small muted">${pct}% del total${nStages() > 1 ? ` · día ${rec.day || 1}` : ""}</div></div><div class="a">${money(rec.amount)}</div></div>
     ${editing ? formHtml(kind, color) : `<div class="acts">${acts}</div>`}</div>`;
 }
 
@@ -257,6 +329,11 @@ const IDEAS = {
 };
 const chip = (act, attrs, inner, on) => `<button type="button" class="chip${on ? " on" : ""}" data-act="${act}" ${attrs} aria-pressed="${on ? "true" : "false"}">${inner}</button>`;
 
+function defaultDay() {
+  const v = viewStage();
+  if (v === null || v === undefined) return st.month === nowKey() ? today().getDate() : 1;
+  return st.month === nowKey() && curStage() === v ? today().getDate() : db.etapas.starts[v];
+}
 function formHtml(kind, color) {
   const f = st.form, inc = kind === "income", edit = f.mode === "edit";
   const title = edit ? "Modificar movimiento" : inc ? "Nuevo ingreso" : "Nuevo gasto";
@@ -273,6 +350,7 @@ function formHtml(kind, color) {
     <label class="lbl" for="f-amount">Valor</label>
     <div class="money"><span aria-hidden="true">$</span><input class="field" id="f-amount" placeholder="0" inputmode="decimal" value="${edit ? esc(f.amount) : ""}" autocomplete="off"></div>
     <div class="preview" id="f-preview" aria-live="polite"></div>
+    ${nStages() > 1 ? `<label class="lbl" for="f-day">Día del mes en que ${inc ? "llega" : "se paga"}</label><select class="field" id="f-day" aria-label="Día del mes">${dayOptions(edit ? f.day : defaultDay())}</select>` : ""}
     ${edit ? "" : `<input type="hidden" id="f-type" value="${types[0][0]}"><input type="hidden" id="f-start" value="Mes actual">
     <div class="lbl">Frecuencia</div>
     <div class="types">${types.map(([v, ic, t, d], i) => chip("chip-type", `data-val="${v}"`, `<span class="big-e">${ico(ic)}</span><b>${t}</b><small>${d}</small>`, i === 0)).join("")}</div>
@@ -304,13 +382,14 @@ function burst(kind) {
 }
 
 function viewRecords(kind) {
-  const inc = kind === "income", d = monthData(st.month), color = inc ? C.green : C.red;
+  const inc = kind === "income", d = viewData(), color = inc ? C.green : C.red;
   const total = inc ? d.income : d.obligations, a = inc ? d.fixed_total : d.rec_total, b = inc ? d.extra_total : d.one_total;
   const n1 = inc ? "Fijos mensuales" : "Recurrentes", n2 = inc ? "Adicionales" : "Puntuales";
   const share = total ? a / total : 0;
   const adding = st.form && st.form.mode === "add" && st.form.kind === kind;
   const lists = [[n1, inc ? d.fixed : d.recurring, true], [n2, inc ? d.extras : d.oneoffs, false]];
   return `<section class="page">${secTitle(inc ? "Ingresos" : "Obligaciones", "Administra tus movimientos. Editar un recurrente aplica desde el próximo mes; al quitarlo eliges desde cuándo.", inc ? "seccion_ingresos" : "seccion_obligaciones")}
+  ${stageTabs()}
   <div class="kpis">${kpi("Total del mes", money(total), color)}${kpi(n1, money(a))}${kpi(n2, money(b))}</div>
   <div class="card flat"><div class="row"><h3 class="sp" style="margin:0">Composición del mes</h3><b class="small">${total ? `${Math.round(share * 100)}% · ${Math.round((1 - share) * 100)}%` : "Sin movimientos"}</b></div><div style="margin-top:10px">${bar(total ? share : 0, color)}</div></div>
   <button class="btn block ${adding ? "sec2" : ""}" data-act="add" data-kind="${kind}">${adding ? "✕  Cerrar formulario" : "+  Agregar " + (inc ? "ingreso" : "gasto u obligación")}</button>
@@ -693,6 +772,7 @@ function viewAjustes() {
     <div class="opt" style="margin-top:14px"><div><b>Animaciones</b><small id="anim-txt">${ANIM_TXT[C_.animLevel(s.animations)]}</small></div></div>
     <input type="range" id="anim" min="0" max="2" step="1" value="${C_.animLevel(s.animations)}" aria-label="Nivel de animaciones">
     <div class="range-lbl"><span>Sin</span><span>Suaves</span><span>Divertidas</span></div></div>
+  <div class="card flat"><h3>Organización del mes</h3><div class="opt"><div><b>${nStages() > 1 ? "Por etapas" : "Mensual"}</b><small>${nStages() > 1 ? `Etapa 1: días ${C_.stageDays(db.etapas.starts, 0)} · Etapa 2: días ${C_.stageDays(db.etapas.starts, 1)}` : "Todo el mes en un solo periodo."}</small></div><button class="btn sm sec2" data-act="etapas">Cambiar</button></div></div>
   <div class="card flat"><h3>Comportamiento</h3>
     <div class="acts">${c === "reset" ? `<div class="small muted" style="width:100%">¿Volver los ajustes a sus valores originales? Tus registros no se modifican.</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="reset-yes">Sí, restablecer</button>`
       : `<button class="btn sm sec2" data-act="reset">Restablecer ajustes</button>`}</div></div>
@@ -729,7 +809,8 @@ function render() {
   const first = $("#view .field"); if (first && st.form && st.focus) { first.focus({ preventScroll: false }); st.focus = false; }
   if (auth) mountGoogleButton();
   applyTypeState();
-  if (!auth && st.page === "inicio") window.SFTour.maybe();
+  if (!auth) maybeOnboard();
+  if (!auth && st.page === "inicio" && db.etapas.listo) window.SFTour.maybe();
 }
 /** Los montos grandes suben desde cero al entrar a una pantalla (solo en nivel "Divertidas"). */
 function countUp() {
@@ -811,6 +892,14 @@ document.addEventListener("click", async e => {
     case "go": setHash(b.dataset.to); break;
     case "auth-mode": st.authMode = b.dataset.mode; st.authNotice = ""; st.resetStep = 1; if (b.dataset.mode !== "olvide") st.resetEmail = ""; render(); break;
     case "tour": window.SFTour.start(); break;
+    case "etapas": etapasOverlay(false); break;
+    case "stage": st.stage = b.dataset.val === "all" ? null : Number(b.dataset.val); st.form = null; st.confirm = null; rerender(); break;
+    case "carry": {
+      const c = C_.pendingCarry(db, today()); if (!c) break;
+      const v = b.dataset.val;
+      if (v === "ahorrar") { const g = C_.activeGoals(db)[0]; if (g && c.result > 0) C_.contribute(db, g.id, c.result, c.month, `${c.month}-${String(db.etapas.starts[c.stage]).padStart(2, "0")}`); C_.resolveCarry(db, c, false, today()); toast("Guardado en " + g.name); }
+      else { C_.resolveCarry(db, c, v === "pasar", today()); if (v === "pasar") toast("Sobrante pasado a esta etapa."); }
+      save(); rerender(); break; }
     case "reset-resend": sendResetCode(st.resetEmail); break;
     case "verify-resend": ACC.resendCode(st.verifyEmail).then(() => toast("Si el correo existe, el código va en camino. Revisa spam.")).catch(x => authFail(x.message, x.status)); break;
     case "toggle-pass": { const p = $("#a-pass") || $("#r-pass"); p.type = p.type === "password" ? "text" : "password"; b.setAttribute("aria-label", p.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"); break; }
@@ -824,7 +913,7 @@ document.addEventListener("click", async e => {
     case "add": st.form = st.form && st.form.mode === "add" && st.form.kind === kind ? null : { mode: "add", kind }; st.confirm = null; st.focus = true; rerender(); break;
     case "edit-rec": {
       const r = activeRecurring(kind, st.month).find(x => x.id === id); if (!r) break;
-      st.form = { mode: "edit", kind, id, concept: r.concept, amount: String(r.amount) }; st.confirm = null; st.focus = true; rerender(); break; }
+      st.form = { mode: "edit", kind, id, concept: r.concept, amount: String(r.amount), day: r.day || 1 }; st.confirm = null; st.focus = true; rerender(); break; }
     case "form-cancel": st.form = null; rerender(); break;
     case "form-save": saveForm(kind); break;
     case "ask": st.confirm = { kind, id, rec: b.dataset.rec === "1" }; st.form = null; rerender(); break;
@@ -934,13 +1023,14 @@ function saveForm(kind) {
   if (!name || !(val > 0)) { err.textContent = bad; return; }
   if (name.length > MAX_TEXT) { err.textContent = `El concepto es demasiado largo (máximo ${MAX_TEXT} letras).`; return; }
   if (val > MAX_AMOUNT) { err.textContent = "Ese valor es demasiado grande."; return; }
+  const dayVal = $("#f-day") ? Number($("#f-day").value) : null;
   if (f.mode === "edit") {
-    if (!C_.editRecurring(db, kind, f.id, name, val, nextM(st.month))) { err.textContent = "Este movimiento termina antes del próximo mes; no se puede modificar."; return; }
+    if (!C_.editRecurring(db, kind, f.id, name, val, nextM(st.month), dayVal)) { err.textContent = "Este movimiento termina antes del próximo mes; no se puede modificar."; return; }
   } else if (["Recurrente", "Fijo mensual"].includes($("#f-type").value)) {
     const start = $("#f-start").value === "Mes actual" ? st.month : nextM(st.month), raw = $("#f-dur").value.trim();
     let dur = null; if (raw) { dur = Number(raw); if (!Number.isInteger(dur) || dur <= 0 || dur > 600) { err.textContent = bad; return; } }
-    C_.addRecurring(db, kind, name, val, start, dur);
-  } else C_.addMonthly(db, kind, st.month, name, val, isoDate());
+    C_.addRecurring(db, kind, name, val, start, dur, dayVal || 1);
+  } else C_.addMonthly(db, kind, st.month, name, val, isoDate(), dayVal);
   save(); burst(kind); st.form = null; rerender();
 }
 
@@ -954,7 +1044,7 @@ function signOut() {
 function signedOut() {
   clearTimeout(sync.timer);
   Object.assign(sync, { version: 0, dirty: false, state: "ok" });
-  db = C_.blank(); st.confirm = null; st.authMode = "login"; avisos = []; evq = [];
+  db = C_.blank(); ready = !ACC.enabled; st.stage = undefined; st.confirm = null; st.authMode = "login"; avisos = []; evq = [];
   st.authNotice = ACC.takeNotice(); // p. ej. "Tu cuenta está bloqueada…"
   setHash("auth");
   route();
