@@ -18,6 +18,8 @@ const config = {
   version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
   googleConfigurado: list(process.env.GOOGLE_CLIENT_IDS).length > 0,
   adminEmails: list(process.env.ADMIN_EMAILS).map(e => e.toLowerCase()),
+  // Confirmar el correo con un código al registrarse (solo si hay correo configurado). VERIFICAR_CORREO=0 lo apaga.
+  verifyEmail: process.env.VERIFICAR_CORREO !== "0",
 };
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
@@ -41,6 +43,7 @@ const app = createApp({
 setInterval(() => {
   repo.deleteExpiredSessions().catch(() => {});
   repo.deleteOldEvents().catch(() => {});
+  repo.purgeUnverified().catch(() => {}); // cuentas que nunca confirmaron su correo
 }, 3600_000).unref();
 
 const server = app.listen(config.port, config.host, () => {

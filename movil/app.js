@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.2.0";
+const VERSION = "3.3.0";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -485,7 +485,23 @@ function viewOlvide() {
   </section>`;
 }
 
+function viewVerificar() {
+  const busy = st.busy;
+  return `<section class="page auth">
+  <div class="auth-hero"><img src="assets/logo.png" alt="" width="84" height="84"><h1>Confirma tu correo</h1>
+    <p>Te enviamos un código de 6 dígitos a <b>${esc(st.verifyEmail || "")}</b>. Escríbelo para terminar de crear tu cuenta.</p></div>
+  <form class="card flat" id="verify-form" novalidate>
+    <label class="lbl" for="v-code">Código</label>
+    <input class="field" id="v-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
+    <div class="small muted">Vale 15 minutos. Si no llega, mira en spam. Si el correo está mal escrito, vuelve atrás y regístrate de nuevo.</div>
+    <button class="btn block" type="submit" ${busy ? "disabled" : ""}>${busy ? "Un momento…" : "Confirmar"}</button>
+    <button type="button" class="btn block sec2" data-act="verify-resend" ${busy ? "disabled" : ""}>Enviar otro código</button>
+  </form>
+  <p class="legal"><button type="button" class="linkbtn" data-act="auth-mode" data-mode="registro">← Corregir mi correo</button></p>
+  </section>`;
+}
 function viewAuth() {
+  if (st.authMode === "verificar") return viewVerificar();
   if (st.authMode === "olvide") return viewOlvide();
   const reg = st.authMode === "registro", busy = st.busy;
   return `<section class="page auth">
@@ -582,18 +598,24 @@ async function googleNative() {
 }
 
 async function authRun(fn) {
-  const keep = {}; ["a-name", "a-email", "r-code", "r-pass", "a-pass"].forEach(i => { const el = $("#" + i); if (el) keep[i] = el.value; });
+  const keep = {}; ["a-name", "a-email", "r-code", "r-pass", "a-pass", "v-code"].forEach(i => { const el = $("#" + i); if (el) keep[i] = el.value; });
   const restore = () => { for (const i in keep) { const el = $("#" + i); if (el && !el.readOnly) el.value = keep[i]; } };
   st.busy = true; st.authNotice = ""; render(); restore();
   try {
-    await fn();
+    const r = await fn();
+    if (r && r.pendiente) { // el servidor mandó un código al correo: falta confirmarlo antes de entrar
+      st.busy = false; st.authMode = "verificar"; st.verifyEmail = r.email; render(); toast("Te enviamos un código. Revisa tu correo.");
+      return;
+    }
     st.busy = false;
     loadLocal();
     setHash("inicio");
     trackEvent("abrir");
     pull().then(loadAvisos);
   } catch (e) {
-    st.busy = false; render(); restore();
+    st.busy = false;
+    if (e.status === 403 && e.data && e.data.codigo === "sin_verificar") { st.authMode = "verificar"; st.verifyEmail = e.data.email; render(); toast("Falta confirmar tu correo. Te enviamos un código."); return; }
+    render(); restore();
     authFail(e.message, e.status);
   }
 }
@@ -674,6 +696,7 @@ function viewAjustes() {
   <div class="card flat"><h3>Comportamiento</h3>
     <div class="acts">${c === "reset" ? `<div class="small muted" style="width:100%">¿Volver los ajustes a sus valores originales? Tus registros no se modifican.</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="reset-yes">Sí, restablecer</button>`
       : `<button class="btn sm sec2" data-act="reset">Restablecer ajustes</button>`}</div></div>
+  <div class="card flat"><h3>Ayuda</h3><div class="opt"><div><b>Tutorial</b><small>Un recorrido corto por todas las funciones.</small></div><button class="btn sm sec2" data-act="tour">Ver tutorial</button></div></div>
   <div class="card flat"><h3>Tus datos</h3><div class="small muted">Borra todo para empezar de cero.</div>${wipe}</div>
   ${del ? `<div class="card flat"><h3>Eliminar cuenta</h3><div class="small muted">Cierra tu cuenta y borra todo lo que guardamos de ti.</div>${del}</div>` : ""}
   <div class="card flat"><h3>Acerca de</h3><div class="small muted">SpiderFinance v${VERSION}. ${ACC.enabled ? "Tus datos se guardan en este teléfono y en tu cuenta." : "Tus datos se guardan solo en este teléfono. Si borras los datos del sitio, se pierden."}
@@ -706,6 +729,7 @@ function render() {
   const first = $("#view .field"); if (first && st.form && st.focus) { first.focus({ preventScroll: false }); st.focus = false; }
   if (auth) mountGoogleButton();
   applyTypeState();
+  if (!auth && st.page === "inicio") window.SFTour.maybe();
 }
 /** Los montos grandes suben desde cero al entrar a una pantalla (solo en nivel "Divertidas"). */
 function countUp() {
@@ -745,6 +769,13 @@ async function sendResetCode(email) {
   catch (e) { st.busy = false; render(); authFail(e.message, e.status); }
 }
 document.addEventListener("submit", e => {
+  if (e.target.id === "verify-form") {
+    e.preventDefault();
+    const code = $("#v-code").value.trim();
+    if (!/^\d{6}$/.test(code)) { authFail("El código tiene 6 números.", 400); return; }
+    authRun(() => ACC.verifyEmail(st.verifyEmail, code));
+    return;
+  }
   if (e.target.id === "reset-form") {
     e.preventDefault();
     const email = $("#r-email").value.trim(), err = $("#a-err");
@@ -779,7 +810,9 @@ document.addEventListener("click", async e => {
   switch (a) {
     case "go": setHash(b.dataset.to); break;
     case "auth-mode": st.authMode = b.dataset.mode; st.authNotice = ""; st.resetStep = 1; if (b.dataset.mode !== "olvide") st.resetEmail = ""; render(); break;
+    case "tour": window.SFTour.start(); break;
     case "reset-resend": sendResetCode(st.resetEmail); break;
+    case "verify-resend": ACC.resendCode(st.verifyEmail).then(() => toast("Si el correo existe, el código va en camino. Revisa spam.")).catch(x => authFail(x.message, x.status)); break;
     case "toggle-pass": { const p = $("#a-pass") || $("#r-pass"); p.type = p.type === "password" ? "text" : "password"; b.setAttribute("aria-label", p.type === "password" ? "Mostrar contraseña" : "Ocultar contraseña"); break; }
     case "google-native": googleNative(); break;
     case "month-prev": st.enter = true; st.month = prevM(st.month); st.form = null; st.confirm = null; render(); break;

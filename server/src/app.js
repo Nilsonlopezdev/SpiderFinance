@@ -179,9 +179,52 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     const nombre = cleanText(req.body?.nombre, 80);
     checkPassword(password, email);
     if (!nombre) fail(400, "Escribe tu nombre.");
-    if (await repo.userByEmail(email)) fail(409, "Ya existe una cuenta con ese correo. Inicia sesión.");
-    const user = await repo.createUser({ email, nombre, passwordHash: await bcrypt.hash(password, 12) });
-    await session(res, user, 201);
+    const previa = await repo.userByEmail(email);
+    const passwordHash = await bcrypt.hash(password, 12);
+    if (previa && !previa.verificado && previa.password_hash && needVerify) { // registro que nunca se confirmó: se reemplaza y se manda otro código
+      await repo.updatePending(previa.id, nombre, passwordHash);
+      await sendVerifCode({ ...previa, nombre }, true);
+      res.status(201).json({ pendiente: true, email });
+      return;
+    }
+    if (previa) fail(409, "Ya existe una cuenta con ese correo. Inicia sesión.");
+    if (!needVerify) { await session(res, await repo.createUser({ email, nombre, passwordHash }), 201); return; }
+    const user = await repo.createUser({ email, nombre, passwordHash, verificado: false });
+    await sendVerifCode(user, true);
+    res.status(201).json({ pendiente: true, email });
+  }));
+
+  /* Confirmar el correo: se manda un código de 6 dígitos (vale 15 min, 5 intentos). Una dirección que no existe
+     nunca lo recibe, así que no puede terminar de crear la cuenta. */
+  const needVerify = !!(sendMail && config.verifyEmail);
+  const hashVerif = (userId, code) => sha256(`verif:${userId}:${code}`);
+  async function sendVerifCode(user, force = false) {
+    const prev = await repo.getVerif(user.id);
+    if (!force && prev && Date.now() - new Date(prev.creado_en).getTime() < 60e3) return; // como mucho un correo por minuto
+    const code = String(randomInt(0, 1e6)).padStart(6, "0");
+    await repo.saveVerif(user.id, hashVerif(user.id, code), new Date(Date.now() + RESET_MIN * 60e3));
+    try {
+      await sendMail({ to: user.email, subject: "Confirma tu correo en SpiderFinance", text: `Hola ${user.nombre || ""},\n\nTu código para confirmar tu correo es: ${code}\n\nVale ${RESET_MIN} minutos. Si no creaste una cuenta en SpiderFinance, ignora este correo.\n\n— SpiderFinance`.replace("Hola ,", "Hola,") });
+    } catch (err) {
+      logger.error?.(`No se pudo enviar el código de confirmación a ${user.email}: ${err.message}`);
+      fail(503, "No pudimos enviar el correo de confirmación. Revisa que esté bien escrito e inténtalo de nuevo.");
+    }
+  }
+  app.post("/api/auth/verificar", authLimiter, emailLimiter, h(async (req, res) => {
+    const email = cleanEmail(req.body?.email);
+    const codigo = String(req.body?.codigo || "").replace(/\D/g, "").slice(0, 6);
+    const MAL = "El código no es correcto o ya venció. Pide uno nuevo.";
+    const user = await repo.userByEmail(email);
+    const rec = user && !user.verificado && (await repo.getVerif(user.id));
+    if (!user || !rec || new Date(rec.expira_en) < new Date() || rec.intentos >= RESET_TRIES) fail(400, MAL);
+    const a = Buffer.from(hashVerif(user.id, codigo)), b = Buffer.from(rec.codigo_hash);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) { await repo.bumpVerif(user.id); fail(400, MAL); }
+    await session(res, await repo.markVerified(user.id), 201);
+  }));
+  app.post("/api/auth/reenviar", authLimiter, emailLimiter, h(async (req, res) => {
+    const user = await repo.userByEmail(cleanEmail(req.body?.email));
+    if (needVerify && user && !user.verificado && !user.bloqueado) await sendVerifCode(user);
+    res.json({ ok: true }); // misma respuesta exista o no la cuenta
   }));
 
   app.post("/api/auth/login", authLimiter, emailLimiter, h(async (req, res) => {
@@ -190,6 +233,11 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     const user = await repo.userByEmail(email);
     const ok = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
     if (!user || !user.password_hash || !ok) fail(401, "Correo o contraseña incorrectos.");
+    if (!user.verificado) { // la contraseña es correcta pero falta confirmar el correo
+      if (!needVerify) { await session(res, await repo.markVerified(user.id)); return; }
+      await sendVerifCode(user);
+      fail(403, "Falta confirmar tu correo. Te enviamos un código.", { codigo: "sin_verificar", email: user.email });
+    }
     await session(res, user);
   }));
 
@@ -231,6 +279,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     checkPassword(req.body?.password, email); // si la nueva no sirve, el código sigue vigente para volver a intentar
     await repo.setPassword(user.id, await bcrypt.hash(req.body.password, 12));
     await repo.deleteReset(user.id);
+    if (!user.verificado) await repo.markVerified(user.id); // recibir el código prueba que el correo es suyo
     await repo.deleteSessionsOf(user.id); // cierra las sesiones abiertas: si alguien más tenía acceso, lo pierde
     await track(user, "clave_restablecida");
     await session(res, { ...user, bloqueado: user.bloqueado });
