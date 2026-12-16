@@ -15,9 +15,9 @@
       : T.build(BANK);
     BY_ID = new Map(ALL.map(q => [q.id, q]));
   }
-  rebuild();
   const CATS = Object.keys(BANK);
   const LV = T.LEVELS;
+  rebuild(); // después de LV: con el banco en caché usa LV y antes fallaba al cargar
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
