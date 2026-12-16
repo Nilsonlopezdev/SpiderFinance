@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.4.0";
+const VERSION = "3.4.1";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -823,7 +823,11 @@ function render() {
   $("#tabs").hidden = auth;
   $("#tabs").innerHTML = auth ? "" : `<div class="tabs-in">${TABS.map(([id, t, i]) => `<button class="tab ${id === group ? "on" : ""}" data-act="go" data-to="${id}" ${id === group ? 'aria-current="page"' : ""}>${ico(i)}<span>${t}</span></button>`).join("")}</div>`;
   const keep = window.scrollY;
-  $("#view").innerHTML = VIEWS[st.page]();
+  try { $("#view").innerHTML = VIEWS[st.page](); }
+  catch (e) { // si una pantalla falla, se muestra el motivo en vez de quedarse sin responder
+    console.error(e);
+    $("#view").innerHTML = `<section class="page"><div class="card flat"><h3>No se pudo abrir esta pantalla</h3><div class="small muted">Toma una captura de este mensaje y envíasela a soporte.</div><pre class="small" style="white-space:pre-wrap;word-break:break-word;margin-top:8px">${esc(String(e && e.stack || e).slice(0, 600))}</pre><button class="btn" data-act="go" data-to="inicio">Volver al inicio</button></div></section>`;
+  }
   const entering = st.enter; st.enter = false;
   $("#view").classList.toggle("enter", !!entering); // las animaciones de entrada solo al cambiar de pantalla o de mes
   if (entering && C_.animLevel(S().animations) === 2) countUp();
