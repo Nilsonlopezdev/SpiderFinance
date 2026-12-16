@@ -140,7 +140,14 @@
     if (!add.length) G.exhausted = true;
   }
 
+  let starting = false;
   async function start(cat, lvl) {
+    if (starting) return false;
+    starting = true;
+    if (remote()) ctx.toast("Cargando preguntas…");
+    try { return await start2(cat, lvl); } finally { starting = false; }
+  }
+  async function start2(cat, lvl) {
     let qs;
     try {
       if (remote()) { loadPend(); await flush(); await syncBank(); const r = await ctx.api.triviaLote(cat, lvl, pend.map(p => p.id).join(",")); qs = r.ids.map(toQ).filter(Boolean); }
