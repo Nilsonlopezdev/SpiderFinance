@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.4.1";
+const VERSION = "3.4.2";
 const C_ = window.SFCore, ACC = window.SFAccount;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -560,6 +560,7 @@ function viewSugerencias() {
 
 function viewJuego() {
   db.game = window.SFTrivia.normalize(db.game);
+  if (!window.SFGame) return `<section class="page"><div class="card flat"><h3>El minijuego no cargó</h3><div class="small muted">Cierra la app por completo y ábrela de nuevo. Si sigue igual, borra los datos del sitio o actualiza la app.</div></div></section>`;
   return `<section class="page">${window.SFGame.view({ game: () => db.game, api: ACC.enabled && ACC.user ? ACC : null, save, rerender: keep => rerender(keep !== false), toast, back: backBtn })}</section>`;
 }
 

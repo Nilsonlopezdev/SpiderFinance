@@ -1,5 +1,5 @@
 /* Servicio para usar SpiderFinance sin conexión. Sube VERSION al publicar cambios. */
-const VERSION = "sf-3.4.1";
+const VERSION = "sf-3.4.2";
 const SHELL = [
   "./", "index.html", "style.css", "trivia.css", "trivia.js", "tour.js", "trivia/preguntas.js", "trivia/motor.js", "config.js", "tema.js", "core.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
   "fonts/plus-jakarta-sans-latin-600-normal.woff2", "fonts/plus-jakarta-sans-latin-700-normal.woff2", "fonts/plus-jakarta-sans-latin-800-normal.woff2",
