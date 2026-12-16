@@ -473,3 +473,18 @@ body.noanim .modal,body.noanim .modal-back{animation:none}
 .tour-skip{color:var(--muted);padding:0 6px!important}
 body.tour-on{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.tour-hl{transition:none}}
+
+/* ---------- etapas del mes ---------- */
+.seg.stg{margin:0 0 12px}
+.seg.stg button{display:flex;flex-direction:column;gap:1px;line-height:1.15;padding:8px 4px}
+.seg.stg small{font-size:.68rem;opacity:.75;font-weight:500}
+.card.carry{border:1px solid var(--blue);margin-bottom:12px}
+.card.carry .acts{margin-top:10px}
+.modal.ob{text-align:left;max-height:90vh;overflow:auto}
+.modal.ob .types{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.modal.ob .chip{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px}
+.modal.ob .row{gap:10px;align-items:flex-end}
+.modal.ob label.opt{display:flex;gap:8px;align-items:center;margin-top:10px}
+.modal.ob .chip{text-align:left;align-items:flex-start}.modal.ob .chip small{text-align:left}
+.seg.stg{display:grid;grid-template-columns:1fr 1fr}
+.seg.stg button:last-child{grid-column:1/-1;width:60%;justify-self:center}

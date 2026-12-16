@@ -226,3 +226,64 @@ test("sugerencias: sin datos pide empezar; con déficit lo dice", () => {
   const db = C.blank(); C.addRecurring(db, "income", "Sueldo", 1000, "2026-12", null); C.addRecurring(db, "obligation", "Renta", 1400, "2026-12", null);
   assert.ok(C.suggestions(db, "2026-12").some(x => /superan/.test(x.titulo)));
 });
+
+/* ---------- etapas ---------- */
+test("stageOfDay y stageDays con inicios 16 y 30", () => {
+  const s = [16, 30];
+  assert.equal(C.stageOfDay(s, 20), 0);
+  assert.equal(C.stageOfDay(s, 30), 1);
+  assert.equal(C.stageOfDay(s, 5), 1);
+  assert.equal(C.stageDays(s, 0), "16–29");
+  assert.equal(C.stageDays(s, 1), "30–15");
+  assert.equal(C.stageDays([1, 16], 1), "16–fin");
+});
+
+test("monthData por etapa separa ingresos, obligaciones y descuentos de ahorro", () => {
+  const db = C.blank();
+  db.etapas = { starts: [1, 16], listo: true, cerradas: {} };
+  const i1 = C.addRecurring(db, "income", "Quincena 1", 1000, "2027-01", 0, 1);
+  C.addRecurring(db, "income", "Quincena 2", 1000, "2027-01", 0, 16);
+  C.addRecurring(db, "obligation", "Arriendo", 300, "2027-01", 0, 1);
+  C.addMonthly(db, "obligation", "2027-01", "Mercado", 50, "2027-01-20", 20);
+  const g = C.addGoal(db, "Viaje", 5000);
+  C.setAuto(db, g, i1, 100, "2027-01");
+  const a = C.monthData(db, "2027-01", 0), b = C.monthData(db, "2027-01", 1), m = C.monthData(db, "2027-01");
+  assert.equal(a.income, 1000); assert.equal(a.obligations, 400); assert.equal(a.result, 600);
+  assert.equal(b.income, 1000); assert.equal(b.obligations, 50); assert.equal(b.result, 950);
+  assert.equal(m.result, a.result + b.result);
+});
+
+test("normalize conserva etapas y limpia valores raros", () => {
+  const e = C.normalize({ etapas: { starts: [30, 16, 99, "x"], listo: true } }).etapas;
+  assert.deepEqual(e.starts, [16, 30]);
+  assert.equal(C.normalize({}).etapas.listo, false);
+});
+
+test("cambiar la división borra el mes actual y deja los anteriores", () => {
+  const db = C.blank();
+  db.etapas.listo = true;
+  C.addRecurring(db, "income", "Sueldo", 1000, "2026-11");
+  C.addRecurring(db, "obligation", "Luz", 80, "2027-01");
+  C.addMonthly(db, "income", "2027-01", "Extra", 10, "2027-01-03");
+  C.addMonthly(db, "income", "2026-12", "Extra", 10, "2026-12-03");
+  assert.equal(C.setStages(db, [1, 16], "2027-01"), true);
+  assert.equal(C.monthData(db, "2027-01").income, 0);
+  assert.equal(C.monthData(db, "2026-12").income, 1010);
+  assert.equal(C.monthData(db, "2026-11").income, 1000);
+  assert.equal(C.setStages(db, [1, 16], "2027-01"), false); // sin cambio, no borra
+});
+
+test("primera vez no borra nada y el sobrante pasa como ingreso", () => {
+  const db = C.blank();
+  C.addRecurring(db, "income", "Sueldo", 1000, "2027-01");
+  assert.equal(C.setStages(db, [1, 16], "2027-01"), false);
+  assert.equal(C.monthData(db, "2027-01").income, 1000);
+  const hoy = new Date(2027, 0, 16);
+  const c = C.pendingCarry(db, hoy);
+  assert.equal(c.result, 1000);
+  C.resolveCarry(db, c, true, hoy);
+  assert.equal(C.pendingCarry(db, hoy), null);
+  const b = C.monthData(db, "2027-01", 1);
+  assert.equal(b.extras[0].concept, "Sobrante de la etapa anterior");
+  assert.equal(b.income, 1000);
+});
