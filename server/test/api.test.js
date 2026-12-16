@@ -39,8 +39,8 @@ test("registro, login y datos de la cuenta", async () => {
   const bad = await request(app).post("/api/auth/login").send({ email: "ana@test.com", password: "otra-clave-x" });
   assert.equal(bad.status, 401);
   const nadie = await request(app).post("/api/auth/login").send({ email: "nadie@test.com", password: "otra-clave-x" });
-  assert.equal(nadie.status, 401);
-  assert.equal(nadie.body.error, bad.body.error, "no revela si el correo existe");
+  assert.equal(nadie.status, 404);
+  assert.equal(nadie.body.codigo, "no_existe");
 
   const ok = await request(app).post("/api/auth/login").send({ email: "ana@test.com", password: "clave-segura-1" });
   assert.equal(ok.status, 200);

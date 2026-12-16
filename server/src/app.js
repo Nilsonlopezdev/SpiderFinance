@@ -231,6 +231,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     const email = cleanEmail(req.body?.email);
     const password = typeof req.body?.password === "string" ? req.body.password.slice(0, 200) : "";
     const user = await repo.userByEmail(email);
+    if (!user) fail(404, "No existe una cuenta con ese correo.", { codigo: "no_existe" });
     const ok = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
     if (!user || !user.password_hash || !ok) fail(401, "Correo o contraseña incorrectos.");
     if (!user.verificado) { // la contraseña es correcta pero falta confirmar el correo
@@ -242,14 +243,15 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   }));
 
   /* Recuperar contraseña: se pide un código de 6 dígitos por correo (vale 15 min, 5 intentos) y luego se elige la nueva.
-     La respuesta es siempre la misma exista o no la cuenta, para que nadie pueda averiguar qué correos están registrados. */
+     Si el correo no tiene cuenta se avisa (404 no_existe) para ofrecer crearla; los límites de intentos frenan el sondeo masivo. */
   const RESET_MIN = 15, RESET_TRIES = 5;
   const hashCode = (userId, code) => sha256(`reset:${userId}:${code}`);
   app.post("/api/auth/olvide", authLimiter, emailLimiter, h(async (req, res) => {
     if (!sendMail) fail(503, "La recuperación por correo no está disponible por ahora.");
     const email = cleanEmail(req.body?.email);
     const user = await repo.userByEmail(email);
-    if (user && !user.bloqueado) {
+    if (!user) fail(404, "No existe una cuenta con ese correo.", { codigo: "no_existe" });
+    if (!user.bloqueado) {
       const prev = await repo.getReset(user.id);
       if (!prev || Date.now() - new Date(prev.creado_en).getTime() > 60e3) { // como mucho un correo por minuto
         try {

@@ -38,11 +38,12 @@ test("flujo completo: pedir código, cambiar contraseña, la vieja ya no sirve y
   assert.equal((await request(app).post("/api/auth/refresh").send({ refresh: ana.refresh })).status, 401, "la sesión anterior se cerró");
 });
 
-test("la respuesta es la misma exista o no el correo y no se manda nada a cuentas inexistentes", async () => {
+test("un correo sin cuenta recibe aviso 'no_existe' y no se manda nada", async () => {
   const { app, enviados } = await setup();
-  const a = await olvide(app, "ana@test.com"), b = await olvide(app, "nadie@test.com");
-  assert.deepEqual(a.body, b.body);
-  assert.equal(a.status, b.status);
+  assert.equal((await olvide(app, "ana@test.com")).status, 200);
+  const b = await olvide(app, "nadie@test.com");
+  assert.equal(b.status, 404);
+  assert.equal(b.body.codigo, "no_existe");
   assert.equal(enviados.length, 1);
 });
 
