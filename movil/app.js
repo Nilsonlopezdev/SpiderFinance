@@ -472,7 +472,7 @@ function viewOlvide() {
     <label class="lbl" for="r-email">Correo</label>
     <input class="field" id="r-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" value="${esc(st.resetEmail || "")}" ${step2 ? "readonly" : ""} required>
     ${step2 ? `<label class="lbl" for="r-code">Código</label>
-    <input class="field" id="r-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
+    <input class="field" id="r-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Aquí va tu código de recuperación" required>
     <label class="lbl" for="r-pass">Nueva contraseña</label>
     <div class="pass"><input class="field" id="r-pass" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
       <button type="button" class="eye" data-act="toggle-pass" aria-label="Mostrar contraseña">${ico("eye")}</button></div>
@@ -492,7 +492,7 @@ function viewVerificar() {
     <p>Te enviamos un código de 6 dígitos a <b>${esc(st.verifyEmail || "")}</b>. Escríbelo para terminar de crear tu cuenta.</p></div>
   <form class="card flat" id="verify-form" novalidate>
     <label class="lbl" for="v-code">Código</label>
-    <input class="field" id="v-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
+    <input class="field" id="v-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Aquí va tu código de verificación" required>
     <div class="small muted">Vale 15 minutos. Si no llega, mira en spam. Si el correo está mal escrito, vuelve atrás y regístrate de nuevo.</div>
     <button class="btn block" type="submit" ${busy ? "disabled" : ""}>${busy ? "Un momento…" : "Confirmar"}</button>
     <button type="button" class="btn block sec2" data-act="verify-resend" ${busy ? "disabled" : ""}>Enviar otro código</button>
@@ -543,8 +543,9 @@ function mountGoogleButton() {
 }
 
 /* Ventana emergente centrada con el error y cómo corregirlo. */
-function authHelp(message, status) {
+function authHelp(message, status, data) {
   const m = String(message || "").toLowerCase();
+  if (data && data.codigo === "no_existe") return { t: "Esa cuenta no existe", tip: "No hay ninguna cuenta con ese correo. Revisa que esté bien escrito o crea una cuenta nueva con él.", extra: ["Crear cuenta", "registro"] };
   if (status === 0) return { t: "Sin conexión", tip: "Revisa que tengas internet o datos móviles y vuelve a intentarlo. Si sigue igual, el servidor puede estar apagado: prueba de nuevo en unos minutos." };
   if (status === 429) return { t: "Demasiados intentos", tip: "Por seguridad, espera unos minutos antes de intentarlo otra vez." };
   if (status === 403) return { t: "Cuenta bloqueada", tip: "Si crees que es un error, escribe a soporte y revisamos tu caso." };
@@ -574,7 +575,7 @@ function showModal({ title, message, tip, extra }) {
 }
 function closeModal() { const m = $("#modal"); if (m) m.remove(); }
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
-function authFail(message, status) { const h = authHelp(message, status); showModal({ title: h.t, message, tip: h.tip, extra: h.extra }); }
+function authFail(message, status, data) { const h = authHelp(message, status, data); showModal({ title: h.t, message, tip: h.tip, extra: h.extra }); }
 
 /* Google dentro de la app instalada: usa el plugin nativo (Credential Manager de Android) y manda el ID token al servidor. */
 let googleReady = false;
@@ -616,7 +617,7 @@ async function authRun(fn) {
     st.busy = false;
     if (e.status === 403 && e.data && e.data.codigo === "sin_verificar") { st.authMode = "verificar"; st.verifyEmail = e.data.email; render(); toast("Falta confirmar tu correo. Te enviamos un código."); return; }
     render(); restore();
-    authFail(e.message, e.status);
+    authFail(e.message, e.status, e.data);
   }
 }
 
@@ -766,7 +767,7 @@ const dErr = t => { const e = $("#d-err"); if (e) e.textContent = t; };
 async function sendResetCode(email) {
   st.busy = true; st.authNotice = ""; render();
   try { await ACC.forgot(email); st.resetEmail = email; st.resetStep = 2; st.busy = false; render(); toast("Código enviado. Revisa tu correo."); }
-  catch (e) { st.busy = false; render(); authFail(e.message, e.status); }
+  catch (e) { st.busy = false; render(); authFail(e.message, e.status, e.data); }
 }
 document.addEventListener("submit", e => {
   if (e.target.id === "verify-form") {
