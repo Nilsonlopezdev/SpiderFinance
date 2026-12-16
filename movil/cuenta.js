@@ -29,18 +29,24 @@
 
   async function raw(path, { method = "GET", body, token } = {}) {
     let res;
+    // Sin límite de espera, una conexión colgada dejaba la app "pegada" para siempre.
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 20000) : null;
     try {
       res = await fetch(API + path, {
+        signal: ctl ? ctl.signal : undefined,
         method,
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch (e) {
+      if (timer) clearTimeout(timer);
       throw new ApiError(0, "No hay conexión con el servidor. Revisa tu internet.");
     }
-    if (res.status === 204) return null;
     let data = null;
-    try { data = await res.json(); } catch (e) {}
+    try { if (res.status !== 204) data = await res.json(); } catch (e) {}
+    if (timer) clearTimeout(timer);
+    if (res.status === 204) return null;
     if (!res.ok) throw new ApiError(res.status, (data && data.error) || "Algo salió mal. Inténtalo de nuevo.", data);
     return data;
   }
