@@ -126,13 +126,23 @@
     } catch (e) { return false; }
   }
   const toQ = id => { const q = BY_ID.get(id); return q ? T.shape(q) : null; };
+  /* Sin conexión con el servidor se juega con las preguntas guardadas en el teléfono. Las respuestas quedan en cola y se
+     envían al volver la conexión; el servidor ignora las que ya tenía, así que nada se cuenta dos veces. */
+  function pickOffline(cat, lvl, n, skip = []) {
+    const tmp = { r: {} };
+    for (const p of pend) tmp.r[p.id] = p.ok ? 1 : 0;
+    for (const id of skip) tmp.r[id] = 1;
+    return T.pick(ALL, tmp, cat, lvl, n);
+  }
   async function more() {
     let add;
     if (remote()) {
       const ex = [...G.qs.map(q => q.id), ...pend.map(p => p.id)].slice(-100).join(",");
-      const r = await ctx.api.triviaLote(G.cat, G.lvl, ex);
-      add = r.ids.map(toQ).filter(Boolean);
-      if (add.length < r.ids.length && await syncBank()) add = r.ids.map(toQ).filter(Boolean); // preguntas nuevas que aún no teníamos
+      try {
+        const r = await ctx.api.triviaLote(G.cat, G.lvl, ex);
+        add = r.ids.map(toQ).filter(Boolean);
+        if (add.length < r.ids.length && await syncBank()) add = r.ids.map(toQ).filter(Boolean); // preguntas nuevas que aún no teníamos
+      } catch (e) { add = pickOffline(G.cat, G.lvl, 10, G.qs.map(q => q.id)); }
     } else add = T.pick(ALL, game(), G.cat, G.lvl, 10);
     const have = new Set(G.qs.map(q => q.id));
     add = add.filter(q => !have.has(q.id));
@@ -152,7 +162,11 @@
     try {
       if (remote()) { loadPend(); await flush(); await syncBank(); const r = await ctx.api.triviaLote(cat, lvl, pend.map(p => p.id).join(",")); qs = r.ids.map(toQ).filter(Boolean); }
       else qs = T.pick(ALL, game(), cat, lvl, T.ROUND);
-    } catch (e) { ctx.toast("Para jugar con tu cuenta necesitas conexión a internet."); return false; }
+    } catch (e) {
+      qs = pickOffline(cat, lvl, T.ROUND);
+      if (!qs.length) { ctx.toast("No se pudo conectar con el servidor y no hay preguntas guardadas para jugar."); return false; }
+      ctx.toast("Sin conexión: juegas con las preguntas guardadas. Tus respuestas se enviarán cuando vuelva.");
+    }
     if (!qs.length) { ctx.toast("No quedan preguntas nuevas aquí. Reinicia el nivel para volver a jugarlo."); sumDirty = true; return false; }
     G = { screen: "play", prevBest: game().best, cat, lvl, qs, i: 0, score: 0, streak: 0, bestStreak: 0, okN: 0, ans: null, hist: [], hide: [], total: LV[lvl].time, left: LV[lvl].time, burst: null };
     arm();
