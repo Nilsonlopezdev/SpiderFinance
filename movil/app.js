@@ -1,7 +1,7 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.4.2";
-const C_ = window.SFCore, ACC = window.SFAccount;
+const VERSION = "3.5.0";
+const C_ = window.SFCore, ACC = window.SFAccount, PK = window.SFPacks;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const ABBR = ["ene.","feb.","mar.","abr.","may.","jun.","jul.","ago.","sep.","oct.","nov.","dic."];
@@ -313,7 +313,7 @@ function viewInicio() {
     <svg class="ring" viewBox="0 0 200 200"><circle class="ring-track" cx="100" cy="100" r="${R}"/>
       <circle class="ring-prog" cx="100" cy="100" r="${R}" transform="rotate(-90 100 100)" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC}" data-ring="${ratio}" data-circ="${CIRC}"/></svg>
     <div class="glow"></div>
-    <div class="art">${img(art, "", "Estado financiero")}</div>
+    <div class="art">${stateImg(STATE_KEY[state] || "alras", art, "", "Estado financiero")}</div>
     <div class="plaque"><small>${vs === null || vs === undefined ? "RESULTADO DEL MES" : "RESULTADO DE LA ETAPA " + (vs + 1)}</small><b>${cap[0]}</b><span>${cap[1]}</span></div>
   </div>
   <div class="pill">${ico("flame")}<div><b>Racha: ${days} día${days === 1 ? "" : "s"}</b><small>${days ? "¡Sigue así!" : "¡Tú puedes lograrlo!"}</small></div></div>
@@ -461,7 +461,7 @@ function viewRachas() {
   const art = { POSITIVO: "racha_sobra_dinero", NEGATIVO: "racha_falta_dinero" }[state] || "racha_al_ras";
   const c = state === "NEGATIVO" ? C.red : state === "POSITIVO" ? C.green : C.blue;
   return `<section class="page">${backBtn()}${secTitle("Rachas", "Mantén el mismo resultado durante tres meses consecutivos para activar una racha.")}
-  <div class="card flat center" style="--c:${c}"><div class="small muted" style="letter-spacing:.08em">RACHA ACTUAL</div>${img(art, "streak-art")}
+  <div class="card flat center" style="--c:${c}"><div class="small muted" style="letter-spacing:.08em">RACHA ACTUAL</div>${stateImg(STATE_KEY[state] || "alras", art, "streak-art")}
     <div class="big">${pretty}</div>
     <div class="steps">${[0, 1, 2].map(i => `<div class="step ${i < Math.min(count, 3) ? "on" : ""}">${i < Math.min(count, 3) ? "✓" : i + 1}</div>`).join("")}</div>
     ${bar(Math.min(count, 3) / 3, c)}
@@ -726,6 +726,94 @@ async function authRun(fn) {
   }
 }
 
+/* ---------- imágenes de estado ---------- */
+const packKey = () => "sf.pack." + (ACC.user ? ACC.user.id : "local");
+const packPrefs = () => ls.get(packKey()) || {};
+const myPacks = () => packPrefs().mine || [];
+const allPacks = () => [...PK.PACKS, ...myPacks()];
+const currentPack = () => allPacks().find(x => x.id === packPrefs().id) || PK.PACKS[0];
+const SPIDER_ART = { sobra: "estado_sobra_dinero", alras: "estado_al_ras", falta: "estado_falta_dinero" };
+/** Imagen de un estado según lo elegido; con Spider se usan los dibujos originales (`fallback`). */
+function stateImg(key, fallback, cls = "", alt = "") {
+  const pack = currentPack();
+  return pack.img ? `<img src="${esc(pack.img[key])}" class="${cls}" alt="${alt}" decoding="async">` : img(fallback, cls, alt);
+}
+const STATE_KEY = { POSITIVO: "sobra", NEGATIVO: "falta" };
+/** Pinta la app con el color del paquete. El estilo Moderno lo ignora (ver style.css). */
+function applyPack() {
+  const color = st.page === "auth" ? null : currentPack().color, el = document.documentElement;
+  if (color) { el.dataset.pack = "1"; el.style.setProperty("--pa", color); }
+  else { delete el.dataset.pack; el.style.removeProperty("--pa"); }
+}
+function choosePack(id) {
+  ls.set(packKey(), { ...packPrefs(), id });
+  trackEvent("abrir", "imagenes");
+  rerender();
+}
+
+let draft = {}, draftName = "", draftFull = false; // lo que aún no se guarda
+const MAX_MINE = 8;
+const clearDraft = () => { draft = {}; draftName = ""; };
+function packCard() {
+  const cur = currentPack().id, mine = myPacks();
+  const thumbs = pk => PK.STATES.map(([k]) => `<img src="${pk.img ? esc(pk.img[k]) : `assets/${SPIDER_ART[k]}.webp`}" alt="">`).join("");
+  const ready = PK.STATES.every(([k]) => draft[k]);
+  return `<div class="card flat"><h3>Imágenes de estado</h3>
+    <div class="small muted" style="margin-bottom:10px">Elige cómo se ve tu estado. En el estilo Clásico los colores de la app se adaptan.</div>
+    <div class="packs">${allPacks().map(pk => `<button type="button" class="pack" aria-pressed="${pk.id === cur}" data-act="pack" data-val="${pk.id}"><b>${esc(pk.name)}</b>${thumbs(pk)}</button>`).join("")}</div>
+    ${mine.some(x => x.id === cur) ? `<div class="acts"><button class="btn sm sec2" data-act="pack-del">Borrar este paquete</button></div>` : ""}
+    <div class="opt" style="margin-top:10px"><div><b>Agregar mis imágenes</b><small>Sube las 3. Se guardan solo en este teléfono.</small></div></div>
+    <input class="field" id="pack-name" maxlength="20" placeholder="Nombre del paquete" aria-label="Nombre del paquete" value="${esc(draftName)}">
+    <label class="opt"><div><b>Ver imagen completa</b><small>Márcalo antes de elegir una foto que no quieras recortar.</small></div><input type="checkbox" id="pack-full" ${draftFull ? "checked" : ""}></label>
+    <div class="slots">${PK.STATES.map(([k, t]) => `<label class="slot"><span class="ph">${draft[k] ? `<img src="${esc(draft[k])}" alt="">` : "+"}</span>${t}<input type="file" accept="image/*" data-slot="${k}" aria-label="Imagen: ${t}"></label>`).join("")}</div>
+    <div class="small muted">${ready ? "Listas. Toca Guardar para usarlas." : "Se necesitan las 3 imágenes para guardar."}</div>
+    <div class="acts"><button class="btn sm" data-act="pack-save" ${ready ? "" : "disabled style=\"opacity:.45\""}>Guardar paquete</button></div></div>`;
+}
+const loadImage = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
+const readFile = file => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); });
+/** Deja la foto cuadrada y liviana. `full` la muestra entera, un poco arriba para que el letrero del resultado no la tape;
+    si no, se recorta (las verticales, hacia arriba para no cortar la cabeza). */
+async function shrink(file, full) {
+  const im = await loadImage(await readFile(file)), w = im.naturalWidth, h = im.naturalHeight, side = Math.min(w, h);
+  if (!side) throw new Error("vacía");
+  const c = document.createElement("canvas"); c.width = c.height = Math.min(Math.max(w, h), 512);
+  const n = c.width, g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
+  if (full) {
+    const k = Math.min(n * .9 / w, n * .74 / h);
+    g.drawImage(im, (n - w * k) / 2, n * .04 + (n * .74 - h * k) / 2, w * k, h * k);
+  } else g.drawImage(im, (w - side) / 2, (h - side) * .15, side, side, 0, 0, n, n);
+  const webp = c.toDataURL("image/webp", .82);
+  return webp.startsWith("data:image/webp") ? webp : c.toDataURL("image/jpeg", .85);
+}
+async function colorOf(images) {
+  const c = document.createElement("canvas"); c.width = 48 * images.length; c.height = 48;
+  const g = c.getContext("2d");
+  (await Promise.all(images.map(loadImage))).forEach((im, i) => g.drawImage(im, i * 48, 0, 48, 48));
+  return PK.accentFrom(g.getImageData(0, 0, c.width, c.height).data);
+}
+async function saveCustom() {
+  if (!PK.STATES.every(([k]) => draft[k])) { toast("Se necesitan las 3 imágenes."); return; }
+  const mine = myPacks();
+  if (mine.length >= MAX_MINE) { toast("Ya tienes " + MAX_MINE + " paquetes. Borra uno para agregar otro."); return; }
+  const images = Object.fromEntries(PK.STATES.map(([k]) => [k, draft[k]]));
+  const pack = { id: "mio" + Date.now(), name: draftName.trim() || "Mis imágenes " + (mine.length + 1), img: images, color: await colorOf(Object.values(images)) };
+  try { localStorage.setItem(packKey(), JSON.stringify({ id: pack.id, mine: [...mine, pack] })); }
+  catch (e) { toast("No hay espacio en el teléfono para guardar las imágenes."); return; }
+  clearDraft(); rerender(); toast("¡Listo! Ya se ven tus imágenes.");
+}
+function deleteCustom() {
+  const id = currentPack().id;
+  ls.set(packKey(), { id: "spider", mine: myPacks().filter(x => x.id !== id) });
+  rerender();
+}
+document.addEventListener("input", e => { if (e.target.id === "pack-name") draftName = e.target.value; });
+document.addEventListener("change", async e => {
+  if (e.target.id === "pack-full") { draftFull = e.target.checked; return; }
+  const slot = e.target.dataset && e.target.dataset.slot; if (!slot || !e.target.files[0]) return;
+  try { draft[slot] = await shrink(e.target.files[0], draftFull); rerender(); }
+  catch (x) { toast("No se pudo leer esa imagen. Prueba con JPG o PNG."); }
+});
+
 /* ---------- ajustes ---------- */
 const SYNC_TXT = { ok: ["Sincronizado", "green"], pendiente: ["Cambios pendientes", "amber"], offline: ["Sin conexión: se enviará al volver", "amber"], error: ["No se pudo sincronizar", "red"] };
 function syncLabel() {
@@ -799,6 +887,7 @@ function viewAjustes() {
     <div class="opt" style="margin-top:14px"><div><b>Animaciones</b><small id="anim-txt">${ANIM_TXT[C_.animLevel(s.animations)]}</small></div></div>
     <input type="range" id="anim" min="0" max="2" step="1" value="${C_.animLevel(s.animations)}" aria-label="Nivel de animaciones">
     <div class="range-lbl"><span>Sin</span><span>Suaves</span><span>Divertidas</span></div></div>
+  ${packCard()}
   <div class="card flat"><h3>Organización del mes</h3><div class="opt"><div><b>${nStages() > 1 ? "Por etapas" : "Mensual"}</b><small>${nStages() > 1 ? `Etapa 1: días ${C_.stageDays(db.etapas.starts, 0)} · Etapa 2: días ${C_.stageDays(db.etapas.starts, 1)}` : "Todo el mes en un solo periodo."}</small></div><button class="btn sm sec2" data-act="etapas">Cambiar</button></div></div>
   <div class="card flat"><h3>Comportamiento</h3>
     <div class="acts">${c === "reset" ? `<div class="small muted" style="width:100%">¿Volver los ajustes a sus valores originales? Tus registros no se modifican.</div><button class="btn sm sec2" data-act="confirm-no">Cancelar</button><button class="btn sm danger" data-act="reset-yes">Sí, restablecer</button>`
@@ -816,6 +905,8 @@ const TABS = [["inicio", "Inicio", "home"], ["ingresos", "Ingresos", "income"], 
 function render() {
   const auth = st.page === "auth";
   applyAnim();
+  applyPack();
+  if (st.page !== "ajustes") clearDraft();
   document.body.classList.toggle("is-auth", auth);
   $(".top").classList.toggle("nomonth", auth || !WITH_MONTH.has(st.page));
   $(".top").hidden = auth;
@@ -1002,6 +1093,9 @@ document.addEventListener("click", async e => {
     case "skin": setSkin(b.dataset.val === "moderno" ? "moderno" : "clasico"); rerender(); break;
     case "theme": setTheme(b.dataset.val === "light" ? "light" : "dark"); rerender(); break;
     case "reset": st.confirm = { type: "reset" }; rerender(); break;
+    case "pack": choosePack(b.dataset.val); break;
+    case "pack-save": saveCustom(); break;
+    case "pack-del": deleteCustom(); break;
     case "reset-yes": db.settings = { ...C_.DEFAULTS }; save(); st.confirm = null; rerender(); break;
 
     /* sincronización y sesión */
@@ -1023,7 +1117,7 @@ document.addEventListener("click", async e => {
       if (!confirmWord("ELIMINAR")) { dErr("Escribe ELIMINAR para confirmar."); break; }
       const u = ACC.user, pass = $("#confirm-pass") ? $("#confirm-pass").value : undefined;
       b.disabled = true;
-      try { await ACC.deleteAccount(pass); ls.del(userKey(u)); st.confirm = null; toast("Tu cuenta fue eliminada."); signedOut(); }
+      try { await ACC.deleteAccount(pass); ls.del(userKey(u)); ls.del("sf.pack." + u.id); st.confirm = null; toast("Tu cuenta fue eliminada."); signedOut(); }
       catch (err) { b.disabled = false; dErr(err.message); }
       break; }
   }
