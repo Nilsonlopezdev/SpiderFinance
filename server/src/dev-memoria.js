@@ -16,6 +16,7 @@ const app = createApp({
     allowedOrigins: ["http://localhost:8080", "http://127.0.0.1:8080", "http://localhost:5500", "http://127.0.0.1:5500"],
     adminEmails: (process.env.ADMIN_EMAILS || "admin@prueba.com").split(","),
     authRateLimit: 1000,
+    gengarioDir: process.env.GENGARIO_DIR || "",
   },
   // En pruebas los "correos" se muestran en la terminal en vez de enviarse.
   sendMail: async m => console.log(`[correo de prueba] para ${m.to}: ${m.subject}\n${m.text}`),

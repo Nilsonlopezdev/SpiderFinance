@@ -349,6 +349,23 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     res.json({ version: nueva });
   }));
 
+  /* Gengario (agenda): su propio documento, separado de los datos financieros. */
+  app.get("/api/agenda", requireAuth, h(async (req, res) => {
+    const row = await repo.getAgenda(req.user.id);
+    res.json(row ? { datos: row.datos, version: row.version } : { datos: null, version: 0 });
+  }));
+
+  app.put("/api/agenda", requireAuth, h(async (req, res) => {
+    const { datos, version } = req.body || {};
+    if (!datos || typeof datos !== "object" || Array.isArray(datos)) fail(400, "Datos inválidos.");
+    if (!Number.isInteger(version) || version < 0) fail(400, "Versión inválida.");
+    if (Buffer.byteLength(JSON.stringify(datos)) > MAX_DATA_BYTES) fail(413, "Tu agenda supera el tamaño permitido.");
+    if (!validShape(datos)) fail(400, "Datos inválidos.");
+    const nueva = await repo.saveAgenda(req.user.id, datos, version);
+    if (nueva === null) fail(409, "La agenda cambió en otro dispositivo.");
+    res.json({ version: nueva });
+  }));
+
   /* La app envía en lote qué pantallas se usan. Solo se aceptan tipos y pantallas conocidos. */
   const PANTALLAS = new Set(["inicio", "ingresos", "obligaciones", "historial", "mas", "rachas", "proyeccion", "objetivos", "juego", "ajustes", "consejos", "sugerencias"]);
   app.post("/api/eventos", requireAuth, h(async (req, res) => {
@@ -386,6 +403,9 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   const trivia = mountTrivia(app, { repo, requireAuth, h, fail });
   mountAdmin(app, { trivia, repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser });
   app.use("/admin", express.static(fileURLToPath(new URL("../admin/", import.meta.url)), { index: "index.html", maxAge: "1h" }));
+
+  // Gengario se sirve desde el mismo servidor (mismo origen, sin CORS). Es una copia de su repositorio.
+  if (config.gengarioDir) app.use("/gengario", express.static(config.gengarioDir, { index: "index.html" }));
 
   /* ---------- errores ---------- */
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "Ruta no encontrada.")));

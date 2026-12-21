@@ -129,3 +129,11 @@ CREATE TABLE IF NOT EXISTS verificaciones (
   intentos     INT NOT NULL DEFAULT 0,
   creado_en    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Gengario (agenda personal): un documento JSON por usuario, con número de versión.
+CREATE TABLE IF NOT EXISTS agendas (
+  usuario_id      BIGINT PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+  datos           JSONB NOT NULL,
+  version         INTEGER NOT NULL,
+  actualizado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
