@@ -729,11 +729,9 @@ async function authRun(fn) {
 /* ---------- imágenes de estado ---------- */
 const packKey = () => "sf.pack." + (ACC.user ? ACC.user.id : "local");
 const packPrefs = () => ls.get(packKey()) || {};
-function currentPack() {
-  const p = packPrefs();
-  if (p.id === "mias" && p.custom) return { id: "mias", color: p.custom.color, img: p.custom.img };
-  return PK.PACKS.find(x => x.id === p.id) || PK.PACKS[0];
-}
+const myPacks = () => packPrefs().mine || [];
+const allPacks = () => [...PK.PACKS, ...myPacks()];
+const currentPack = () => allPacks().find(x => x.id === packPrefs().id) || PK.PACKS[0];
 const SPIDER_ART = { sobra: "estado_sobra_dinero", alras: "estado_al_ras", falta: "estado_falta_dinero" };
 /** Imagen de un estado según lo elegido; con Spider se usan los dibujos originales (`fallback`). */
 function stateImg(key, fallback, cls = "", alt = "") {
@@ -753,30 +751,37 @@ function choosePack(id) {
   rerender();
 }
 
-let draft = {}; // fotos elegidas que aún no se guardan
-const draftImg = key => draft[key] || (packPrefs().custom || { img: {} }).img[key];
+let draft = {}, draftName = "", draftFull = false; // lo que aún no se guarda
+const MAX_MINE = 8;
+const clearDraft = () => { draft = {}; draftName = ""; };
 function packCard() {
-  const cur = currentPack().id, p = packPrefs(), list = [...PK.PACKS];
-  if (p.custom) list.push({ id: "mias", name: "Mis imágenes", img: p.custom.img });
+  const cur = currentPack().id, mine = myPacks();
   const thumbs = pk => PK.STATES.map(([k]) => `<img src="${pk.img ? esc(pk.img[k]) : `assets/${SPIDER_ART[k]}.webp`}" alt="">`).join("");
-  const ready = PK.STATES.every(([k]) => draftImg(k)), pending = Object.keys(draft).length;
+  const ready = PK.STATES.every(([k]) => draft[k]);
   return `<div class="card flat"><h3>Imágenes de estado</h3>
     <div class="small muted" style="margin-bottom:10px">Elige cómo se ve tu estado. En el estilo Clásico los colores de la app se adaptan.</div>
-    <div class="packs">${list.map(pk => `<button type="button" class="pack" aria-pressed="${pk.id === cur}" data-act="pack" data-val="${pk.id}"><b>${pk.name}</b>${thumbs(pk)}</button>`).join("")}</div>
-    <div class="opt" style="margin-top:10px"><div><b>Usar mis imágenes</b><small>Sube las 3. Se guardan solo en este teléfono.</small></div></div>
-    <div class="slots">${PK.STATES.map(([k, t]) => `<label class="slot"><span class="ph">${draftImg(k) ? `<img src="${esc(draftImg(k))}" alt="">` : "+"}</span>${t}<input type="file" accept="image/*" data-slot="${k}" aria-label="Imagen: ${t}"></label>`).join("")}</div>
-    <div class="small muted">${ready ? (pending ? "Listas. Toca Guardar para usarlas." : "Toca una imagen para cambiarla.") : "Faltan imágenes: se necesitan las 3 para guardar."}</div>
-    <div class="acts"><button class="btn sm" data-act="pack-save" ${ready && pending ? "" : "disabled style=\"opacity:.45\""}>Guardar mis imágenes</button>${p.custom ? `<button class="btn sm sec2" data-act="pack-del">Quitar las mías</button>` : ""}</div></div>`;
+    <div class="packs">${allPacks().map(pk => `<button type="button" class="pack" aria-pressed="${pk.id === cur}" data-act="pack" data-val="${pk.id}"><b>${esc(pk.name)}</b>${thumbs(pk)}</button>`).join("")}</div>
+    ${mine.some(x => x.id === cur) ? `<div class="acts"><button class="btn sm sec2" data-act="pack-del">Borrar este paquete</button></div>` : ""}
+    <div class="opt" style="margin-top:10px"><div><b>Agregar mis imágenes</b><small>Sube las 3. Se guardan solo en este teléfono.</small></div></div>
+    <input class="field" id="pack-name" maxlength="20" placeholder="Nombre del paquete" aria-label="Nombre del paquete" value="${esc(draftName)}">
+    <label class="opt"><div><b>Ver imagen completa</b><small>Márcalo antes de elegir una foto que no quieras recortar.</small></div><input type="checkbox" id="pack-full" ${draftFull ? "checked" : ""}></label>
+    <div class="slots">${PK.STATES.map(([k, t]) => `<label class="slot"><span class="ph">${draft[k] ? `<img src="${esc(draft[k])}" alt="">` : "+"}</span>${t}<input type="file" accept="image/*" data-slot="${k}" aria-label="Imagen: ${t}"></label>`).join("")}</div>
+    <div class="small muted">${ready ? "Listas. Toca Guardar para usarlas." : "Se necesitan las 3 imágenes para guardar."}</div>
+    <div class="acts"><button class="btn sm" data-act="pack-save" ${ready ? "" : "disabled style=\"opacity:.45\""}>Guardar paquete</button></div></div>`;
 }
 const loadImage = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
 const readFile = file => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); });
-/** Recorta la foto en cuadrado (las verticales, hacia arriba para no cortar la cabeza) y liviana, para que quepa en el teléfono. */
-async function shrink(file) {
-  const im = await loadImage(await readFile(file)), side = Math.min(im.naturalWidth, im.naturalHeight);
+/** Deja la foto cuadrada y liviana. `full` la muestra entera, un poco arriba para que el letrero del resultado no la tape;
+    si no, se recorta (las verticales, hacia arriba para no cortar la cabeza). */
+async function shrink(file, full) {
+  const im = await loadImage(await readFile(file)), w = im.naturalWidth, h = im.naturalHeight, side = Math.min(w, h);
   if (!side) throw new Error("vacía");
-  const c = document.createElement("canvas"); c.width = c.height = Math.min(side, 512);
-  const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height);
-  g.drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) * .15, side, side, 0, 0, c.width, c.height);
+  const c = document.createElement("canvas"); c.width = c.height = Math.min(Math.max(w, h), 512);
+  const n = c.width, g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
+  if (full) {
+    const k = Math.min(n * .9 / w, n * .74 / h);
+    g.drawImage(im, (n - w * k) / 2, n * .04 + (n * .74 - h * k) / 2, w * k, h * k);
+  } else g.drawImage(im, (w - side) / 2, (h - side) * .15, side, side, 0, 0, n, n);
   const webp = c.toDataURL("image/webp", .82);
   return webp.startsWith("data:image/webp") ? webp : c.toDataURL("image/jpeg", .85);
 }
@@ -787,16 +792,25 @@ async function colorOf(images) {
   return PK.accentFrom(g.getImageData(0, 0, c.width, c.height).data);
 }
 async function saveCustom() {
-  if (!PK.STATES.every(([k]) => draftImg(k))) { toast("Se necesitan las 3 imágenes."); return; }
-  const images = Object.fromEntries(PK.STATES.map(([k]) => [k, draftImg(k)]));
-  const value = { id: "mias", custom: { img: images, color: await colorOf(Object.values(images)) } };
-  try { localStorage.setItem(packKey(), JSON.stringify(value)); }
+  if (!PK.STATES.every(([k]) => draft[k])) { toast("Se necesitan las 3 imágenes."); return; }
+  const mine = myPacks();
+  if (mine.length >= MAX_MINE) { toast("Ya tienes " + MAX_MINE + " paquetes. Borra uno para agregar otro."); return; }
+  const images = Object.fromEntries(PK.STATES.map(([k]) => [k, draft[k]]));
+  const pack = { id: "mio" + Date.now(), name: draftName.trim() || "Mis imágenes " + (mine.length + 1), img: images, color: await colorOf(Object.values(images)) };
+  try { localStorage.setItem(packKey(), JSON.stringify({ id: pack.id, mine: [...mine, pack] })); }
   catch (e) { toast("No hay espacio en el teléfono para guardar las imágenes."); return; }
-  draft = {}; rerender(); toast("¡Listo! Ya se ven tus imágenes.");
+  clearDraft(); rerender(); toast("¡Listo! Ya se ven tus imágenes.");
 }
+function deleteCustom() {
+  const id = currentPack().id;
+  ls.set(packKey(), { id: "spider", mine: myPacks().filter(x => x.id !== id) });
+  rerender();
+}
+document.addEventListener("input", e => { if (e.target.id === "pack-name") draftName = e.target.value; });
 document.addEventListener("change", async e => {
+  if (e.target.id === "pack-full") { draftFull = e.target.checked; return; }
   const slot = e.target.dataset && e.target.dataset.slot; if (!slot || !e.target.files[0]) return;
-  try { draft[slot] = await shrink(e.target.files[0]); rerender(); }
+  try { draft[slot] = await shrink(e.target.files[0], draftFull); rerender(); }
   catch (x) { toast("No se pudo leer esa imagen. Prueba con JPG o PNG."); }
 });
 
@@ -892,7 +906,7 @@ function render() {
   const auth = st.page === "auth";
   applyAnim();
   applyPack();
-  if (st.page !== "ajustes") draft = {};
+  if (st.page !== "ajustes") clearDraft();
   document.body.classList.toggle("is-auth", auth);
   $(".top").classList.toggle("nomonth", auth || !WITH_MONTH.has(st.page));
   $(".top").hidden = auth;
@@ -1081,7 +1095,7 @@ document.addEventListener("click", async e => {
     case "reset": st.confirm = { type: "reset" }; rerender(); break;
     case "pack": choosePack(b.dataset.val); break;
     case "pack-save": saveCustom(); break;
-    case "pack-del": ls.set(packKey(), { id: "spider" }); draft = {}; rerender(); break;
+    case "pack-del": deleteCustom(); break;
     case "reset-yes": db.settings = { ...C_.DEFAULTS }; save(); st.confirm = null; rerender(); break;
 
     /* sincronización y sesión */
