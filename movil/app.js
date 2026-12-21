@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.5.0";
+const VERSION = "3.5.1";
 const C_ = window.SFCore, ACC = window.SFAccount, PK = window.SFPacks;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -767,7 +767,7 @@ function packCard() {
     <label class="opt"><div><b>Ver imagen completa</b><small>Márcalo antes de elegir una foto que no quieras recortar.</small></div><input type="checkbox" id="pack-full" ${draftFull ? "checked" : ""}></label>
     <div class="slots">${PK.STATES.map(([k, t]) => `<label class="slot"><span class="ph">${draft[k] ? `<img src="${esc(draft[k])}" alt="">` : "+"}</span>${t}<input type="file" accept="image/*" data-slot="${k}" aria-label="Imagen: ${t}"></label>`).join("")}</div>
     <div class="small muted">${ready ? "Listas. Toca Guardar para usarlas." : "Se necesitan las 3 imágenes para guardar."}</div>
-    <div class="acts"><button class="btn sm" data-act="pack-save" ${ready ? "" : "disabled style=\"opacity:.45\""}>Guardar paquete</button></div></div>`;
+    <div class="acts"><button class="btn sm" data-act="pack-save" ${ready ? "" : "disabled style=\"opacity:.45\""}>Guardar paquete</button><label class="btn sm sec2">Importar archivo<input type="file" id="pack-file" accept=".json,application/json" hidden></label></div></div>`;
 }
 const loadImage = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
 const readFile = file => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); });
@@ -806,8 +806,21 @@ function deleteCustom() {
   ls.set(packKey(), { id: "spider", mine: myPacks().filter(x => x.id !== id) });
   rerender();
 }
+async function importPacks(file) {
+  const found = file.size < 5e6 ? PK.readFile(await file.text()) : [];
+  if (!found.length) { toast("Ese archivo no tiene paquetes válidos."); return; }
+  // Si ya existe uno con el mismo nombre, se reemplaza.
+  const names = new Set(found.map(p => p.name));
+  const added = found.map((p, i) => ({ ...p, id: "mio" + (Date.now() + i) }));
+  const mine = [...myPacks().filter(p => !names.has(p.name)), ...added];
+  if (mine.length > MAX_MINE) { toast("Caben " + MAX_MINE + " paquetes. Borra alguno e inténtalo otra vez."); return; }
+  try { localStorage.setItem(packKey(), JSON.stringify({ ...packPrefs(), mine })); }
+  catch (e) { toast("No hay espacio en el teléfono para guardar las imágenes."); return; }
+  rerender(); toast(added.length === 1 ? "Paquete agregado." : added.length + " paquetes agregados. Elige el que quieras.");
+}
 document.addEventListener("input", e => { if (e.target.id === "pack-name") draftName = e.target.value; });
 document.addEventListener("change", async e => {
+  if (e.target.id === "pack-file") { if (e.target.files[0]) await importPacks(e.target.files[0]); return; }
   if (e.target.id === "pack-full") { draftFull = e.target.checked; return; }
   const slot = e.target.dataset && e.target.dataset.slot; if (!slot || !e.target.files[0]) return;
   try { draft[slot] = await shrink(e.target.files[0], draftFull); rerender(); }

@@ -52,7 +52,17 @@
     return hex(toRgb(h, s, l));
   }
 
-  const api = { STATES, PACKS, accentFrom, contrastWhite };
+  /** Paquetes válidos de un archivo importado: nombre, color y las 3 imágenes incrustadas. */
+  function readFile(text) {
+    let data;
+    try { data = JSON.parse(text); } catch (e) { return []; }
+    if (!data || !Array.isArray(data.packs)) return [];
+    const okImg = v => typeof v === "string" && v.length < 400000 && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v);
+    return data.packs.filter(p => p && p.img && STATES.every(([k]) => okImg(p.img[k])) && /^#[0-9a-f]{6}$/i.test(p.color))
+      .map(p => ({ name: String(p.name || "Mis imágenes").slice(0, 20), color: p.color, img: Object.fromEntries(STATES.map(([k]) => [k, p.img[k]])) }));
+  }
+
+  const api = { STATES, PACKS, accentFrom, contrastWhite, readFile };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SFPacks = api;
 })(this);

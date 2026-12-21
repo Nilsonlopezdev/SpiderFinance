@@ -21,3 +21,12 @@ test("Spider no cambia colores y los demás paquetes traen los 3 estados", () =>
   for (const p of PK.PACKS.slice(1))
     for (const [k] of PK.STATES) assert.ok(fs.existsSync(path.join(__dirname, "../../movil", p.img[k])), p.img[k]);
 });
+
+test("importar solo acepta paquetes con los 3 estados incrustados", () => {
+  const i = "data:image/webp;base64,AAAA", img = { sobra: i, alras: i, falta: i };
+  const bad = [{ name: "a", color: "#112233", img: { sobra: i, alras: i } }, { name: "b", color: "red", img },
+    { name: "c", color: "#112233", img: { ...img, falta: "https://ejemplo.com/x.png" } }];
+  const out = PK.readFile(JSON.stringify({ packs: [{ name: "Bien", color: "#112233", img }, ...bad] }));
+  assert.deepStrictEqual(out.map(p => p.name), ["Bien"]);
+  assert.deepStrictEqual(PK.readFile("no es json"), []);
+});
