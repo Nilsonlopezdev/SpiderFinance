@@ -770,13 +770,13 @@ function packCard() {
 }
 const loadImage = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
 const readFile = file => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); });
-/** Recorta la foto al centro, en cuadrado y liviana, para que quepa en el teléfono. */
+/** Recorta la foto en cuadrado (las verticales, hacia arriba para no cortar la cabeza) y liviana, para que quepa en el teléfono. */
 async function shrink(file) {
   const im = await loadImage(await readFile(file)), side = Math.min(im.naturalWidth, im.naturalHeight);
   if (!side) throw new Error("vacía");
   const c = document.createElement("canvas"); c.width = c.height = Math.min(side, 512);
   const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height);
-  g.drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2, side, side, 0, 0, c.width, c.height);
+  g.drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) * .15, side, side, 0, 0, c.width, c.height);
   const webp = c.toDataURL("image/webp", .82);
   return webp.startsWith("data:image/webp") ? webp : c.toDataURL("image/jpeg", .85);
 }
