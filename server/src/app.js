@@ -349,6 +349,30 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     res.json({ version: nueva });
   }));
 
+  /* Paquetes de imágenes de estado: cada persona guarda los suyos en el servidor (hasta 8). */
+  const MAX_PAQUETES = 8;
+  const IMG_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+  const ESTADOS = ["sobra", "alras", "falta"];
+  const paqueteOut = r => ({ id: Number(r.id), name: r.nombre, color: r.color, img: JSON.parse(r.img) });
+  app.get("/api/paquetes", requireAuth, h(async (req, res) => {
+    res.json({ paquetes: (await repo.listPaquetes(req.user.id)).map(paqueteOut) });
+  }));
+  app.post("/api/paquetes", requireAuth, h(async (req, res) => {
+    const { name, color, img } = req.body || {};
+    const nombre = cleanText(name, 20) || "Mis imágenes";
+    if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) fail(400, "Color inválido.");
+    if (!img || typeof img !== "object" || !ESTADOS.every(k => typeof img[k] === "string" && img[k].length < 400_000 && IMG_RE.test(img[k]))) fail(400, "Se necesitan las 3 imágenes.");
+    if ((await repo.countPaquetes(req.user.id)) >= MAX_PAQUETES) fail(409, `Solo caben ${MAX_PAQUETES} paquetes. Borra alguno.`);
+    const limpio = Object.fromEntries(ESTADOS.map(k => [k, img[k]]));
+    const row = await repo.createPaquete(req.user.id, nombre, color, limpio);
+    res.status(201).json({ paquete: { id: Number(row.id), name: nombre, color, img: limpio } });
+  }));
+  app.delete("/api/paquetes/:id", requireAuth, h(async (req, res) => {
+    if (!/^\d{1,15}$/.test(req.params.id)) fail(400, "Paquete inválido.");
+    await repo.deletePaquete(req.user.id, req.params.id);
+    res.status(204).end();
+  }));
+
   /* La app envía en lote qué pantallas se usan. Solo se aceptan tipos y pantallas conocidos. */
   const PANTALLAS = new Set(["inicio", "ingresos", "obligaciones", "historial", "mas", "rachas", "proyeccion", "objetivos", "juego", "ajustes", "consejos", "sugerencias"]);
   app.post("/api/eventos", requireAuth, h(async (req, res) => {

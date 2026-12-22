@@ -129,3 +129,14 @@ CREATE TABLE IF NOT EXISTS verificaciones (
   intentos     INT NOT NULL DEFAULT 0,
   creado_en    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Paquetes de imágenes de estado de cada persona (las 3 imágenes van incrustadas). Solo las ve su dueño.
+CREATE TABLE IF NOT EXISTS paquetes (
+  id          BIGSERIAL PRIMARY KEY,
+  usuario_id  BIGINT NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  nombre      TEXT NOT NULL,
+  color       TEXT NOT NULL,
+  img         TEXT NOT NULL,
+  creado_en   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS paquetes_usuario_idx ON paquetes(usuario_id);

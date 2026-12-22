@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.5.0";
+const VERSION = "3.6.0";
 const C_ = window.SFCore, ACC = window.SFAccount, PK = window.SFPacks;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -82,6 +82,7 @@ async function pull() {
   } catch (e) {
     sync.state = e.status === 0 ? "offline" : e.status === 401 ? sync.state : "error";
   }
+  await syncPacks();
   ready = true;
   paintSync();
   rerender();
@@ -729,7 +730,7 @@ async function authRun(fn) {
 /* ---------- imágenes de estado ---------- */
 const packKey = () => "sf.pack." + (ACC.user ? ACC.user.id : "local");
 const packPrefs = () => ls.get(packKey()) || {};
-const myPacks = () => packPrefs().mine || [];
+const myPacks = () => packPrefs().mine || (window.__packsMem && window.__packsMem[packKey()]) || [];
 const allPacks = () => [...PK.PACKS, ...myPacks()];
 const currentPack = () => allPacks().find(x => x.id === packPrefs().id) || PK.PACKS[0];
 const SPIDER_ART = { sobra: "estado_sobra_dinero", alras: "estado_al_ras", falta: "estado_falta_dinero" };
@@ -797,12 +798,28 @@ async function saveCustom() {
   if (mine.length >= MAX_MINE) { toast("Ya tienes " + MAX_MINE + " paquetes. Borra uno para agregar otro."); return; }
   const images = Object.fromEntries(PK.STATES.map(([k]) => [k, draft[k]]));
   const pack = { id: "mio" + Date.now(), name: draftName.trim() || "Mis imágenes " + (mine.length + 1), img: images, color: await colorOf(Object.values(images)) };
+  if (ACC.enabled && ACC.user) {
+    try { const r = await ACC.addPaquete(pack.name, pack.color, images); pack.id = "s" + r.paquete.id; }
+    catch (e) { toast(e.message || "No se pudo guardar en el servidor."); return; }
+  }
   try { localStorage.setItem(packKey(), JSON.stringify({ id: pack.id, mine: [...mine, pack] })); }
-  catch (e) { toast("No hay espacio en el teléfono para guardar las imágenes."); return; }
+  catch (e) { if (!(ACC.enabled && ACC.user)) { toast("No hay espacio en el teléfono para guardar las imágenes."); return; } }
   clearDraft(); rerender(); toast("¡Listo! Ya se ven tus imágenes.");
 }
-function deleteCustom() {
+/** Con cuenta, los paquetes viven en el servidor: se traen al abrir la app y al iniciar sesión. */
+async function syncPacks() {
+  if (!ACC.enabled || !ACC.user) return;
+  try {
+    const mine = (await ACC.getPaquetes()).paquetes.map(x => ({ ...x, id: "s" + x.id })), p = packPrefs();
+    const keep = PK.PACKS.concat(mine).some(x => x.id === p.id) ? p.id : "spider";
+    try { localStorage.setItem(packKey(), JSON.stringify({ id: keep, mine })); } catch (e) {}
+    if (!window.__packsMem) window.__packsMem = {};
+    window.__packsMem[packKey()] = mine;
+  } catch (e) {}
+}
+async function deleteCustom() {
   const id = currentPack().id;
+  if (ACC.enabled && ACC.user && String(id).startsWith("s")) { try { await ACC.delPaquete(id.slice(1)); } catch (e) { toast("No se pudo borrar en el servidor."); return; } }
   ls.set(packKey(), { id: "spider", mine: myPacks().filter(x => x.id !== id) });
   rerender();
 }
