@@ -11,7 +11,7 @@
     { page: "historial", sel: "#view .page", title: "Historial", text: "Todo lo que has registrado, mes a mes. Desde aquí puedes revisar y corregir movimientos." },
     { page: "mas", sel: '[data-to="objetivos"]', title: "Objetivos de ahorro", text: "Crea metas, haz aportes (o retíralos) y programa descuentos automáticos. Lo que ahorras baja tu dinero disponible, porque ya no es para gastar." },
     { page: "mas", sel: '[data-to="proyeccion"]', title: "Proyección y rachas", text: "La proyección anticipa cómo cerrará tu mes y las rachas cuentan cuántos meses seguidos llevas bien." },
-    { page: "mas", sel: '[data-to="juego"]', title: "Trivia Friki", text: "Un minijuego de preguntas de anime, Spider-Verse, gamer, memes, motor y cine. Sube de nivel, gana títulos y compite en el Top." },
+    { page: "mas", sel: '[data-to="juego"]', title: "Trivia Friki", text: "Un minijuego de preguntas de anime, Spider-Verse, gamer, memes, motor, cine, fútbol e informática. Sube de nivel, gana títulos y compite en el Top." },
     { page: "mas", sel: '[data-to="sugerencias"]', title: "Buzón de sugerencias", text: "¿Algo falla o quieres una función nueva? Escríbenos aquí y te leemos." },
     { page: "mas", sel: '[data-to="ajustes"]', title: "Configuración", text: "Cambia moneda, alertas, estilo (clásico o moderno), modo día o noche y las animaciones. Aquí también puedes repetir este tutorial." },
     { page: "inicio", sel: "#tabs", title: "Listo", text: "Estas cinco pestañas son tu menú: Inicio, Ingresos, Obligaciones, Historial y Más. Tus datos se guardan solos en tu cuenta." },

@@ -29,8 +29,10 @@ export function mountTrivia(app, { repo, requireAuth, h, fail }) {
   /** Carga el banco; si la tabla está vacía la llena con el banco incluido en la app. */
   const listo = () => (ready = ready || (async () => {
     await recargar();
-    if (!rows.length) {
-      await repo.triviaBancoAgregar(T.build(BANK).map(q => ({ id: q.id, cat: q.cat, lvl: q.lvl, q: q.q, correcta: q.ok, m1: q.bad[0], m2: q.bad[1], m3: q.bad[2], dato: q.fact })));
+    // La primera vez llena la tabla; después solo agrega las preguntas incluidas en la app que aún no estén (no toca las demás).
+    const nuevas = T.build(BANK).filter(q => !byId.has(q.id));
+    if (nuevas.length) {
+      await repo.triviaBancoAgregar(nuevas.map(q => ({ id: q.id, cat: q.cat, lvl: q.lvl, q: q.q, correcta: q.ok, m1: q.bad[0], m2: q.bad[1], m3: q.bad[2], dato: q.fact })));
       await recargar();
     }
   })().catch(e => { ready = null; throw e; }));
