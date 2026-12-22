@@ -140,3 +140,13 @@ CREATE TABLE IF NOT EXISTS paquetes (
   creado_en   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS paquetes_usuario_idx ON paquetes(usuario_id);
+
+-- Paquetes de imágenes para TODOS: los administra el panel y a cada persona le aparecen al abrir la app.
+CREATE TABLE IF NOT EXISTS paquetes_globales (
+  id         BIGSERIAL PRIMARY KEY,
+  nombre     TEXT NOT NULL,
+  color      TEXT NOT NULL,
+  img        TEXT NOT NULL,
+  activo     BOOLEAN NOT NULL DEFAULT true,
+  creado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

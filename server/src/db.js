@@ -68,6 +68,11 @@ export function createRepo(pool) {
       one("INSERT INTO paquetes (usuario_id, nombre, color, img) VALUES ($1, $2, $3, $4) RETURNING id", [usuarioId, nombre, color, JSON.stringify(img)]),
     deletePaquete: (usuarioId, id) => pool.query("DELETE FROM paquetes WHERE usuario_id = $1 AND id = $2", [usuarioId, id]),
 
+    listGlobales: soloActivos => many(`SELECT id, nombre, color, img, activo FROM paquetes_globales ${soloActivos ? "WHERE activo" : ""} ORDER BY id`),
+    createGlobal: (nombre, color, img) => one("INSERT INTO paquetes_globales (nombre, color, img) VALUES ($1, $2, $3) RETURNING id", [nombre, color, JSON.stringify(img)]),
+    setGlobalActivo: (id, activo) => pool.query("UPDATE paquetes_globales SET activo = $2 WHERE id = $1", [id, activo]),
+    deleteGlobal: id => pool.query("DELETE FROM paquetes_globales WHERE id = $1", [id]),
+
     /* ---------- datos financieros ---------- */
     getData: usuarioId => one("SELECT datos, version FROM datos_financieros WHERE usuario_id = $1", [usuarioId]),
 

@@ -77,7 +77,7 @@
   }
 
   /* ---------- estructura ---------- */
-  const VIEWS = [["resumen", "Resumen"], ["usuarios", "Usuarios"], ["buzon", "Buzón"], ["avisos", "Avisos"], ["correo", "Correo"], ["plantillas", "Plantillas"], ["top", "Top"], ["preguntas", "Preguntas"], ["servidor", "Servidor"]];
+  const VIEWS = [["resumen", "Resumen"], ["usuarios", "Usuarios"], ["buzon", "Buzón"], ["avisos", "Avisos"], ["correo", "Correo"], ["plantillas", "Plantillas"], ["top", "Top"], ["preguntas", "Preguntas"], ["paquetes", "Imágenes"], ["servidor", "Servidor"]];
   let view = "resumen", stats = null, live = [], es = null, statsTimer = null;
 
   function shell() {
@@ -97,7 +97,7 @@
     view = v; clearInterval(srvTimer);
     const navKey = v === "usuario" ? "usuarios" : v;
     app.querySelectorAll("[data-view]").forEach(b => { if (b.dataset.view === navKey) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
-    ({ resumen: viewResumen, usuarios: viewUsuarios, avisos: viewAvisos, correo: viewCorreo, usuario: viewUsuario, buzon: viewBuzon, plantillas: viewPlantillas, top: viewTop, preguntas: viewPreguntas, servidor: viewServidor })[v](arg);
+    ({ resumen: viewResumen, usuarios: viewUsuarios, avisos: viewAvisos, correo: viewCorreo, usuario: viewUsuario, buzon: viewBuzon, plantillas: viewPlantillas, top: viewTop, preguntas: viewPreguntas, paquetes: viewPaquetes, servidor: viewServidor })[v](arg);
   }
 
   /* ---------- gráficas ---------- */
@@ -445,6 +445,63 @@
   /* ---------- estado del servidor ---------- */
   const dur = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
   let srvTimer = null;
+  /* ---------- paquetes de imágenes de estado para todos ---------- */
+  const PK_EST = [["sobra", "Te sobra dinero"], ["alras", "Estás al ras"], ["falta", "Te falta dinero"]];
+  const loadImg = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
+  const readUrl = f => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(f); });
+  async function shrinkImg(file, full) {
+    const im = await loadImg(await readUrl(file)), w = im.naturalWidth, h = im.naturalHeight, side = Math.min(w, h);
+    const c = document.createElement("canvas"); c.width = c.height = Math.min(Math.max(w, h), 512);
+    const n = c.width, g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
+    if (full) { const k = Math.min(n * .9 / w, n * .74 / h); g.drawImage(im, (n - w * k) / 2, n * .04 + (n * .74 - h * k) / 2, w * k, h * k); }
+    else g.drawImage(im, (w - side) / 2, (h - side) * .15, side, side, 0, 0, n, n);
+    const webp = c.toDataURL("image/webp", .82);
+    return webp.startsWith("data:image/webp") ? webp : c.toDataURL("image/jpeg", .85);
+  }
+  /** Color principal de las imágenes, oscurecido hasta que el texto blanco se lea (misma idea que la app). */
+  async function colorFrom(urls) {
+    const c = document.createElement("canvas"); c.width = 48 * urls.length; c.height = 48; const g = c.getContext("2d");
+    (await Promise.all(urls.map(loadImg))).forEach((im, i) => g.drawImage(im, i * 48, 0, 48, 48));
+    const d = g.getImageData(0, 0, c.width, c.height).data, bins = Array.from({ length: 24 }, () => ({ w: 0, h: 0, s: 0 })); let total = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 128) continue; total++;
+      const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), l = (mx + mn) / 2, dl = mx - mn;
+      if (!dl) continue;
+      const s = dl / (1 - Math.abs(2 * l - 1)), hh = (mx === r ? ((gg - b) / dl + 6) % 6 : mx === gg ? (b - r) / dl + 2 : (r - gg) / dl + 4) * 60, w = s * (1 - Math.abs(2 * l - 1));
+      if (w < .15) continue; const k = bins[Math.floor(hh / 15) % 24]; k.w += w; k.h += hh * w; k.s += s * w;
+    }
+    const best = bins.reduce((a, b) => (b.w > a.w ? b : a)), gray = !total || best.w < total * .01;
+    const H = gray ? 215 : best.h / best.w, S = gray ? .25 : Math.min(.85, Math.max(.55, best.s / best.w));
+    const rgb = L => { const a = S * Math.min(L, 1 - L), f = n => { const k = (n + H / 30) % 12; return Math.round(255 * (L - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); }; return [f(0), f(8), f(4)]; };
+    const lum = v => v.map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }).reduce((t, x, i) => t + x * [.2126, .7152, .0722][i], 0);
+    let L = .55; while (1.05 / (lum(rgb(L)) + .05) < 4.5 && L > .15) L -= .01;
+    return "#" + rgb(L).map(v => v.toString(16).padStart(2, "0")).join("");
+  }
+  async function viewPaquetes() {
+    $("#main").innerHTML = `<div class="head"><div><h1>Imágenes de estado</h1><p class="sub">Los paquetes que agregues aquí le aparecen a todos los usuarios al abrir la app, sin actualizarla.</p></div></div>
+      <div class="grid two"><div class="card"><h2>Nuevo paquete</h2><form class="form" id="pk-form">
+        <label for="pk-n">Nombre</label><input class="field" id="pk-n" maxlength="20" required>
+        ${PK_EST.map(([k, t]) => `<label for="pk-${k}">${t}</label><input class="field" id="pk-${k}" type="file" accept="image/*" data-k="${k}" required>`).join("")}
+        <label><input type="checkbox" id="pk-full"> Ver imagen completa (sin recortar)</label>
+        <div class="err" id="pk-err"></div><div><button class="btn" type="submit">Publicar paquete</button></div></form></div>
+      <div class="card"><h2>Publicados</h2><div id="pk-list"><div class="empty">Cargando…</div></div></div></div>`;
+    $("#pk-form").addEventListener("submit", async e => {
+      e.preventDefault(); $("#pk-err").textContent = "Procesando…";
+      try {
+        const img = {}; for (const [k] of PK_EST) img[k] = await shrinkImg($("#pk-" + k).files[0], $("#pk-full").checked);
+        await api("/api/admin/paquetes", { method: "POST", body: { name: $("#pk-n").value, color: await colorFrom(Object.values(img)), img } });
+        toast("Paquete publicado."); viewPaquetes();
+      } catch (err) { $("#pk-err").textContent = err.message || "No se pudo procesar una imagen."; }
+    });
+    const { paquetes } = await api("/api/admin/paquetes");
+    $("#pk-list").innerHTML = paquetes.length ? paquetes.map(p => `<div class="aviso"><div><b>${esc(p.name)}</b> ${p.activo ? `<span class="pill green">Visible</span>` : `<span class="pill">Oculto</span>`}
+      <div style="display:flex;gap:6px;margin-top:6px">${PK_EST.map(([k]) => `<img src="${esc(p.img[k])}" alt="" width="56" height="56" style="border-radius:50%;object-fit:cover">`).join("")}</div></div>
+      <div class="acts" style="margin:0;flex-direction:column"><button class="btn sec" data-toggle="${p.id}" data-on="${!p.activo}">${p.activo ? "Ocultar" : "Mostrar"}</button><button class="btn danger" data-del="${p.id}">Borrar</button></div></div>`).join("")
+      : `<div class="empty">Aún no hay paquetes para todos.</div>`;
+    $("#pk-list").querySelectorAll("[data-toggle]").forEach(b => b.onclick = async () => { await api(`/api/admin/paquetes/${b.dataset.toggle}/activo`, { method: "POST", body: { activo: b.dataset.on === "true" } }); viewPaquetes(); });
+    $("#pk-list").querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { await api(`/api/admin/paquetes/${b.dataset.del}`, { method: "DELETE" }); toast("Paquete borrado."); viewPaquetes(); });
+  }
+
   /* ---------- banco de preguntas de la trivia ---------- */
   const QCATS = [["spidey", "Spider-Verse"], ["anime", "Anime"], ["games", "Gamer"], ["memes", "Memes"], ["autos", "Motor"], ["mix", "Cine y series"]];
   const QLVLS = [["f", "Facilito"], ["m", "Le sabes"], ["p", "Profesional"]];

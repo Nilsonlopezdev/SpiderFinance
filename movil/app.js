@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.6.0";
+const VERSION = "3.7.0";
 const C_ = window.SFCore, ACC = window.SFAccount, PK = window.SFPacks;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -731,7 +731,8 @@ async function authRun(fn) {
 const packKey = () => "sf.pack." + (ACC.user ? ACC.user.id : "local");
 const packPrefs = () => ls.get(packKey()) || {};
 const myPacks = () => packPrefs().mine || (window.__packsMem && window.__packsMem[packKey()]) || [];
-const allPacks = () => [...PK.PACKS, ...myPacks()];
+const globalPacks = () => (window.__globalPacks || ls.get("sf.packs.globales") || []);
+const allPacks = () => [...PK.PACKS, ...globalPacks(), ...myPacks()];
 const currentPack = () => allPacks().find(x => x.id === packPrefs().id) || PK.PACKS[0];
 const SPIDER_ART = { sobra: "estado_sobra_dinero", alras: "estado_al_ras", falta: "estado_falta_dinero" };
 /** Imagen de un estado según lo elegido; con Spider se usan los dibujos originales (`fallback`). */
@@ -810,8 +811,11 @@ async function saveCustom() {
 async function syncPacks() {
   if (!ACC.enabled || !ACC.user) return;
   try {
-    const mine = (await ACC.getPaquetes()).paquetes.map(x => ({ ...x, id: "s" + x.id })), p = packPrefs();
-    const keep = PK.PACKS.concat(mine).some(x => x.id === p.id) ? p.id : "spider";
+    const r = await ACC.getPaquetes(), p = packPrefs();
+    const mine = r.paquetes.map(x => ({ ...x, id: "s" + x.id }));
+    window.__globalPacks = (r.globales || []).map(x => ({ ...x, id: "g" + x.id }));
+    ls.set("sf.packs.globales", window.__globalPacks);
+    const keep = allPacks().some(x => x.id === p.id) ? p.id : "spider";
     try { localStorage.setItem(packKey(), JSON.stringify({ id: keep, mine })); } catch (e) {}
     if (!window.__packsMem) window.__packsMem = {};
     window.__packsMem[packKey()] = mine;
