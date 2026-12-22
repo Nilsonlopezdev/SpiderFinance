@@ -107,6 +107,24 @@ npx cap sync               # después de cada cambio en movil/
 npx cap open android       # abre Android Studio → Build → Generate Signed App Bundle (.aab)
 ```
 
+### APK desde GitHub (sin Android Studio)
+
+El flujo **Generar APK de Android** (`.github/workflows/apk-android.yml`) arma el APK solo cada vez que cambia `movil/` en `main`,
+o a mano en **Actions → Generar APK de Android → Run workflow**. El APK queda en **Artifacts** al final de la ejecución
+(30 días; solo lo baja quien tenga acceso al repositorio).
+
+Para que lo firme con tu llave (así el inicio de sesión con Google sigue funcionando y se instala encima del anterior), agrega estos
+cuatro secretos en **Settings → Secrets and variables → Actions**:
+
+| Secreto | Valor |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | tu `spiderfinance.jks` en base64: `base64 -w0 spiderfinance.jks` (Linux) o `[Convert]::ToBase64String([IO.File]::ReadAllBytes("spiderfinance.jks"))` (PowerShell) |
+| `ANDROID_KEYSTORE_PASSWORD` | contraseña del keystore |
+| `ANDROID_KEY_ALIAS` | alias de la llave |
+| `ANDROID_KEY_PASSWORD` | contraseña de la llave |
+
+Sin los secretos genera un APK de depuración (solo para probar).
+
 ## Ejecutar desde el código
 
 Requiere Python 3.10 o superior.

@@ -1,0 +1,83 @@
+name: Generar APK de Android
+
+# Se ejecuta solo cuando cambia la app móvil en main, o a mano: pestaña Actions → "Generar APK de Android" → Run workflow.
+# El APK queda en la parte de abajo de la ejecución (Artifacts) y solo lo puede bajar quien tenga acceso al repositorio.
+on:
+  push:
+    branches: [main]
+    paths: ["movil/**", "capacitor.config.json", "package.json", "resources-icono/**", ".github/workflows/apk-android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # Secretos del repositorio (Settings → Secrets and variables → Actions). Sin ellos se genera un APK de depuración.
+      KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+
+      - name: Instalar dependencias y crear el proyecto Android
+        run: |
+          npm ci
+          npx cap add android
+          npx @capacitor/assets generate --android --assetPath resources-icono
+          npx cap sync android
+
+      - name: Número de versión
+        run: |
+          V=$(grep -oP 'VERSION = "\K[^"]+' movil/app.js)
+          echo "APP_VERSION=$V" >> "$GITHUB_ENV"
+          # versionCode debe subir en cada APK para poder instalarlo encima del anterior
+          sed -i -E "s/versionCode [0-9]+/versionCode $((1000 + GITHUB_RUN_NUMBER))/; s/versionName \"[^\"]*\"/versionName \"$V\"/" android/app/build.gradle
+          grep -nE "versionCode|versionName" android/app/build.gradle
+
+      - name: Aceptar licencias del SDK de Android
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Compilar
+        working-directory: android
+        run: |
+          if [ -n "$KS_B64" ]; then ./gradlew --no-daemon assembleRelease; else ./gradlew --no-daemon assembleDebug; fi
+
+      - name: Firmar con tu llave (si está configurada)
+        run: |
+          mkdir -p salida
+          OUT="salida/SpiderFinance-v${APP_VERSION}.apk"
+          if [ -n "$KS_B64" ]; then
+            BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/llave.jks"
+            "$BT/zipalign" -p -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/alineado.apk"
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/llave.jks" --ks-pass env:KS_PASS --ks-key-alias "$KS_ALIAS" --key-pass env:KEY_PASS --out "$OUT" "$RUNNER_TEMP/alineado.apk"
+            "$BT/apksigner" verify "$OUT"
+            rm -f "$RUNNER_TEMP/llave.jks"
+            echo "### APK firmado con tu llave" >> "$GITHUB_STEP_SUMMARY"
+            keytool -printcert -jarfile "$OUT" | grep -E "SHA1|SHA-1" >> "$GITHUB_STEP_SUMMARY" || true
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT"
+            echo "### APK de depuración (sin llave tuya)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Sirve para probar, pero el inicio de sesión con Google no funcionará y no se podrá instalar encima de uno firmado con tu llave. Agrega los 4 secretos ANDROID_* (ver README)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          ls -l salida
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpiderFinance-APK
+          path: salida/*.apk
+          retention-days: 30
+          if-no-files-found: error
