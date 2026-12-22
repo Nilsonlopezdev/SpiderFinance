@@ -355,7 +355,7 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
   const ESTADOS = ["sobra", "alras", "falta"];
   const paqueteOut = r => ({ id: Number(r.id), name: r.nombre, color: r.color, img: JSON.parse(r.img) });
   app.get("/api/paquetes", requireAuth, h(async (req, res) => {
-    res.json({ paquetes: (await repo.listPaquetes(req.user.id)).map(paqueteOut) });
+    res.json({ paquetes: (await repo.listPaquetes(req.user.id)).map(paqueteOut), globales: (await repo.listGlobales(true)).map(paqueteOut) });
   }));
   app.post("/api/paquetes", requireAuth, h(async (req, res) => {
     const { name, color, img } = req.body || {};

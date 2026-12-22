@@ -175,3 +175,19 @@ test("paquetes de imágenes: son privados, validados y limitados", async () => {
   assert.equal((await post(a, { name: "Extra", color: "#112233", img })).status, 409);
   assert.equal((await request(app).get("/api/paquetes")).status, 401);
 });
+
+test("paquetes para todos: los publica el administrador y los ve cualquier usuario", async () => {
+  const { app } = await setup();
+  const admin = (await registrar(app, "admin@test.com")).body.access, otro = (await registrar(app, "otro@test.com")).body.access;
+  const i = "data:image/webp;base64,AAAA", img = { sobra: i, alras: i, falta: i };
+  const H = t => ({ Authorization: "Bearer " + t });
+  assert.equal((await request(app).post("/api/admin/paquetes").set(H(otro)).send({ name: "X", color: "#112233", img })).status, 403);
+  assert.equal((await request(app).post("/api/admin/paquetes").set(H(admin)).send({ name: "X", color: "#112233", img: { sobra: i } })).status, 400);
+  const ok = await request(app).post("/api/admin/paquetes").set(H(admin)).send({ name: "Baki", color: "#112233", img });
+  assert.equal(ok.status, 201);
+  const ve = async t => (await request(app).get("/api/paquetes").set(H(t))).body.globales.map(p => p.name);
+  assert.deepEqual(await ve(otro), ["Baki"]);
+  await request(app).post(`/api/admin/paquetes/${ok.body.id}/activo`).set(H(admin)).send({ activo: false });
+  assert.deepEqual(await ve(otro), []);
+  assert.equal((await request(app).delete(`/api/admin/paquetes/${ok.body.id}`).set(H(admin))).status, 204);
+});

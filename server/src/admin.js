@@ -7,6 +7,8 @@ import { computeStats, financeSummary, computeTop } from "./stats.js";
 
 const DAY = 864e5;
 
+import { validarPaquete } from "./paquetes.js";
+
 export function mountAdmin(app, { trivia, repo, config, requireAuth, h, fail, bus, tokens, sendMail, logger, cleanText, notifyUser }) {
   const isAdmin = u => config.adminEmails.includes(u.email);
   const requireAdmin = [requireAuth, (req, _res, next) => (isAdmin(req.user) ? next() : next(Object.assign(new Error(), { status: 403 })))];
@@ -158,6 +160,18 @@ export function mountAdmin(app, { trivia, repo, config, requireAuth, h, fail, bu
     await repo.deleteAviso(idParam(req));
     res.status(204).end();
   }));
+
+  /* ---------- paquetes de imágenes para todos ---------- */
+  const globalOut = r => ({ id: Number(r.id), name: r.nombre, color: r.color, img: JSON.parse(r.img), activo: r.activo });
+  app.get("/api/admin/paquetes", requireAdmin, h(async (_req, res) => res.json({ paquetes: (await repo.listGlobales(false)).map(globalOut) })));
+  app.post("/api/admin/paquetes", requireAdmin, h(async (req, res) => {
+    const p = validarPaquete(req.body, cleanText, fail);
+    const row = await repo.createGlobal(p.nombre, p.color, p.img);
+    await audit(req, "agrego_paquete", String(row.id));
+    res.status(201).json({ id: Number(row.id) });
+  }));
+  app.post("/api/admin/paquetes/:id/activo", requireAdmin, h(async (req, res) => { await repo.setGlobalActivo(idParam(req), req.body?.activo === true); res.status(204).end(); }));
+  app.delete("/api/admin/paquetes/:id", requireAdmin, h(async (req, res) => { await repo.deleteGlobal(idParam(req)); await audit(req, "borro_paquete", String(req.params.id)); res.status(204).end(); }));
 
   /* ---------- correo ---------- */
   app.post("/api/admin/correo", requireAdmin, h(async (req, res) => {
