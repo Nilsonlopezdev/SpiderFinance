@@ -13,6 +13,7 @@ export async function migrate(pool) {
 
 export function createRepo(pool) {
   const one = async (text, params) => (await pool.query(text, params)).rows[0] || null;
+  const many = async (text, params) => (await pool.query(text, params)).rows;
 
   return {
     /* ---------- usuarios ---------- */
@@ -59,6 +60,13 @@ export function createRepo(pool) {
     sessionByHash: tokenHash => one("SELECT * FROM sesiones WHERE token_hash = $1", [tokenHash]),
     deleteSession: tokenHash => pool.query("DELETE FROM sesiones WHERE token_hash = $1", [tokenHash]),
     deleteExpiredSessions: () => pool.query("DELETE FROM sesiones WHERE expira_en < now()"),
+
+    /* ---------- paquetes de imágenes de estado ---------- */
+    listPaquetes: usuarioId => many("SELECT id, nombre, color, img FROM paquetes WHERE usuario_id = $1 ORDER BY id", [usuarioId]),
+    countPaquetes: async usuarioId => Number((await one("SELECT count(*) AS n FROM paquetes WHERE usuario_id = $1", [usuarioId])).n),
+    createPaquete: (usuarioId, nombre, color, img) =>
+      one("INSERT INTO paquetes (usuario_id, nombre, color, img) VALUES ($1, $2, $3, $4) RETURNING id", [usuarioId, nombre, color, JSON.stringify(img)]),
+    deletePaquete: (usuarioId, id) => pool.query("DELETE FROM paquetes WHERE usuario_id = $1 AND id = $2", [usuarioId, id]),
 
     /* ---------- datos financieros ---------- */
     getData: usuarioId => one("SELECT datos, version FROM datos_financieros WHERE usuario_id = $1", [usuarioId]),

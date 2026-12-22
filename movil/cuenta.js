@@ -117,6 +117,9 @@
 
     getData: () => call("/api/datos"),
     getAvisos: () => call("/api/avisos"),
+    getPaquetes: () => call("/api/paquetes"),
+    addPaquete: (name, color, img) => call("/api/paquetes", { method: "POST", body: { name, color, img } }),
+    delPaquete: id => call("/api/paquetes/" + id, { method: "DELETE" }),
     sendSuggestion: (tipo, mensaje) => call("/api/sugerencias", { method: "POST", body: { tipo, mensaje } }),
     heartbeat: () => call("/api/latido", { method: "POST", body: {} }),
     sendEvents: eventos => call("/api/eventos", { method: "POST", body: { eventos } }),

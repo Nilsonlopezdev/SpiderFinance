@@ -154,3 +154,24 @@ test("resumen de administrador solo para el admin", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.body.usuarios, 2);
 });
+
+test("paquetes de imágenes: son privados, validados y limitados", async () => {
+  const { app } = await setup();
+  const tok = async email => (await registrar(app, email)).body.access;
+  const a = await tok("a@test.com"), b = await tok("b@test.com");
+  const i = "data:image/webp;base64,AAAA", img = { sobra: i, alras: i, falta: i };
+  const post = (t, body) => request(app).post("/api/paquetes").set("Authorization", "Bearer " + t).send(body);
+  assert.equal((await post(a, { name: "Baki", color: "#112233", img: { sobra: i, alras: i } })).status, 400);
+  assert.equal((await post(a, { name: "Baki", color: "rojo", img })).status, 400);
+  assert.equal((await post(a, { name: "Baki", color: "#112233", img: { ...img, falta: "https://x.com/a.png" } })).status, 400);
+  const ok = await post(a, { name: "Baki", color: "#112233", img });
+  assert.equal(ok.status, 201);
+  const mias = await request(app).get("/api/paquetes").set("Authorization", "Bearer " + a);
+  assert.deepEqual(mias.body.paquetes.map(p => p.name), ["Baki"]);
+  assert.deepEqual((await request(app).get("/api/paquetes").set("Authorization", "Bearer " + b)).body.paquetes, []);
+  assert.equal((await request(app).delete("/api/paquetes/" + ok.body.paquete.id).set("Authorization", "Bearer " + b)).status, 204);
+  assert.equal((await request(app).get("/api/paquetes").set("Authorization", "Bearer " + a)).body.paquetes.length, 1);
+  for (let n = 1; n < 8; n++) await post(a, { name: "P" + n, color: "#112233", img });
+  assert.equal((await post(a, { name: "Extra", color: "#112233", img })).status, 409);
+  assert.equal((await request(app).get("/api/paquetes")).status, 401);
+});
