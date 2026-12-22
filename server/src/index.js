@@ -13,6 +13,8 @@ const config = {
   port: Number(process.env.PORT || 3000),
   host: process.env.HOST || "127.0.0.1", // solo local: el público entra por Nginx o Cloudflare Tunnel
   jwtSecret: process.env.JWT_SECRET,
+  gengarioDir: process.env.GENGARIO_DIR || "",
+  deadpriceDir: process.env.DEADPRICE_DIR || "",
   allowedOrigins: list(process.env.ALLOWED_ORIGINS),
   backupDir: process.env.BACKUP_DIR || "/var/backups/spiderfinance",
   version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,

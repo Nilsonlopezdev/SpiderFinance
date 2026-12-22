@@ -150,3 +150,19 @@ CREATE TABLE IF NOT EXISTS paquetes_globales (
   activo     BOOLEAN NOT NULL DEFAULT true,
   creado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Gengario (agenda personal): un documento JSON por usuario, con número de versión.
+CREATE TABLE IF NOT EXISTS agendas (
+  usuario_id      BIGINT PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+  datos           JSONB NOT NULL,
+  version         INTEGER NOT NULL,
+  actualizado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Deadprice: un documento JSON por usuario, con número de versión.
+CREATE TABLE IF NOT EXISTS deadprices (
+  usuario_id      BIGINT PRIMARY KEY REFERENCES usuarios(id) ON DELETE CASCADE,
+  datos           JSONB NOT NULL,
+  version         INTEGER NOT NULL,
+  actualizado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

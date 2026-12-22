@@ -95,6 +95,26 @@ export function createRepo(pool) {
       return row ? row.version : null;
     },
 
+    /* ---------- agenda (Gengario) ---------- */
+    getAgenda: usuarioId => one("SELECT datos, version FROM agendas WHERE usuario_id = $1", [usuarioId]),
+    async saveAgenda(usuarioId, datos, version) {
+      const json = JSON.stringify(datos);
+      const row = version === 0
+        ? await one("INSERT INTO agendas (usuario_id, datos, version) VALUES ($1, $2, 1) ON CONFLICT (usuario_id) DO NOTHING RETURNING version", [usuarioId, json])
+        : await one("UPDATE agendas SET datos = $2, version = version + 1, actualizado_en = now() WHERE usuario_id = $1 AND version = $3 RETURNING version", [usuarioId, json, version]);
+      return row ? row.version : null;
+    },
+
+    /* ---------- Deadprice ---------- */
+    getDeadprice: usuarioId => one("SELECT datos, version FROM deadprices WHERE usuario_id = $1", [usuarioId]),
+    async saveDeadprice(usuarioId, datos, version) {
+      const json = JSON.stringify(datos);
+      const row = version === 0
+        ? await one("INSERT INTO deadprices (usuario_id, datos, version) VALUES ($1, $2, 1) ON CONFLICT (usuario_id) DO NOTHING RETURNING version", [usuarioId, json])
+        : await one("UPDATE deadprices SET datos = $2, version = version + 1, actualizado_en = now() WHERE usuario_id = $1 AND version = $3 RETURNING version", [usuarioId, json, version]);
+      return row ? row.version : null;
+    },
+
     /* ---------- eventos de uso ---------- */
     logEvent: (usuarioId, tipo, detalle = "") =>
       one("INSERT INTO eventos (usuario_id, tipo, detalle) VALUES ($1, $2, $3) RETURNING id, usuario_id, tipo, detalle, creado_en",
