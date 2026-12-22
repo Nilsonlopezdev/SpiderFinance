@@ -503,7 +503,7 @@
   }
 
   /* ---------- banco de preguntas de la trivia ---------- */
-  const QCATS = [["spidey", "Spider-Verse"], ["anime", "Anime"], ["games", "Gamer"], ["memes", "Memes"], ["autos", "Motor"], ["mix", "Cine y series"]];
+  const QCATS = [["spidey", "Spider-Verse"], ["anime", "Anime"], ["games", "Gamer"], ["memes", "Memes"], ["autos", "Motor"], ["mix", "Cine y series"], ["futbol", "Fútbol variado"], ["ligas", "Ligas del mundo"], ["colombia", "Fútbol colombiano"], ["info", "Informática"]];
   const QLVLS = [["f", "Facilito"], ["m", "Le sabes"], ["p", "Profesional"]];
   const qcat = c => (QCATS.find(x => x[0] === c) || [0, c])[1], qlvl = l => (QLVLS.find(x => x[0] === l) || [0, l])[1];
   let qf = { cat: "all", lvl: "all", q: "", pagina: 1 };
