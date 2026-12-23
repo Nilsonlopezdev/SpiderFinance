@@ -1,6 +1,6 @@
 /* SpiderFinance móvil — mismos cálculos que la versión de escritorio. Los datos quedan en este teléfono. */
 "use strict";
-const VERSION = "3.8.0";
+const VERSION = "3.8.1";
 const C_ = window.SFCore, ACC = window.SFAccount, PK = window.SFPacks;
 const CURRENCIES = ["$", "COP", "US$", "€", "S/", "Bs"];
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];

@@ -1,5 +1,5 @@
 /* Servicio para usar SpiderFinance sin conexión. Sube VERSION al publicar cambios. */
-const VERSION = "sf-3.8.0";
+const VERSION = "sf-3.8.1";
 const SHELL = [
   "./", "index.html", "style.css", "trivia.css", "trivia.js", "tour.js", "trivia/preguntas.js", "trivia/motor.js", "config.js", "tema.js", "core.js", "packs.js", "cuenta.js", "app.js", "manifest.webmanifest", "privacidad.html",
   "fonts/plus-jakarta-sans-latin-600-normal.woff2", "fonts/plus-jakarta-sans-latin-700-normal.woff2", "fonts/plus-jakarta-sans-latin-800-normal.woff2",
@@ -8,7 +8,6 @@ const SHELL = [
   ...["estado_al_ras", "estado_falta_dinero", "estado_sobra_dinero", "estado_sin_datos", "racha_al_ras", "racha_falta_dinero", "racha_sobra_dinero",
       "seccion_ajustes", "seccion_historial", "seccion_ingresos", "seccion_juego", "seccion_objetivos", "seccion_obligaciones", "seccion_proyeccion"]
     .map(n => `assets/${n}.webp`),
-  ...["futbol", "gato"].flatMap(p => ["sobra", "alras", "falta"].map(k => `assets/packs/${p}_${k}.svg`)),
 ];
 
 self.addEventListener("install", e => {
