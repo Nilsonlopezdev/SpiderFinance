@@ -3,12 +3,9 @@
 (function (root) {
   "use strict";
   const STATES = [["sobra", "Te sobra dinero"], ["alras", "Estás al ras"], ["falta", "Te falta dinero"]];
-  const art = dir => ({ sobra: `assets/packs/${dir}_sobra.svg`, alras: `assets/packs/${dir}_alras.svg`, falta: `assets/packs/${dir}_falta.svg` });
   // Spider es el de siempre: sin color propio, la app se ve como antes.
   const PACKS = [
     { id: "spider", name: "Spider", color: null },
-    { id: "futbol", name: "Fútbol", color: "#17794A", img: art("futbol") },
-    { id: "gato", name: "Gato", color: "#7446C8", img: art("gato") },
   ];
 
   /* ---------- color ---------- */
