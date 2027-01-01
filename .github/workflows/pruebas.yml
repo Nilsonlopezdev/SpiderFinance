@@ -35,6 +35,4 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
-      - run: |
-          set -o pipefail
-          npm test 2>&1 | tee /tmp/t.log || { grep -E -B2 -A14 '^ *not ok' /tmp/t.log | head -80 | awk '{printf "%s%%0A", $0}' | sed 's/^/::error::/'; echo; exit 1; }
+      - run: TZ=America/Bogota npm test
