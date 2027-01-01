@@ -16,6 +16,8 @@ const config = {
   gengarioDir: process.env.GENGARIO_DIR || "",
   deadpriceDir: process.env.DEADPRICE_DIR || "",
   allowedOrigins: list(process.env.ALLOWED_ORIGINS),
+  ollamaUrl: process.env.OLLAMA_URL || "",
+  nexiModel: process.env.NEXI_MODEL || "",
   backupDir: process.env.BACKUP_DIR || "/var/backups/spiderfinance",
   version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
   googleConfigurado: list(process.env.GOOGLE_CLIENT_IDS).length > 0,

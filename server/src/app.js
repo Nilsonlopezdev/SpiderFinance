@@ -12,6 +12,7 @@ import { describeChanges } from "./cambios.js";
 import { renderTemplate } from "./plantillas.js";
 import { mountAdmin } from "./admin.js";
 import { mountTrivia } from "./trivia.js";
+import { mountNexi } from "./nexi.js";
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 // Hash de relleno: si el correo no existe igual comparamos, para que la respuesta tarde lo mismo.
@@ -441,6 +442,9 @@ export function createApp({ repo, config, verifyGoogle = null, verifyApple = nul
     const avisos = await repo.listAvisos(true);
     res.json({ avisos: avisos.map(a => ({ id: Number(a.id), titulo: a.titulo, mensaje: a.mensaje, creado_en: a.creado_en })) });
   }));
+
+  /* NEXI: sugerencias de respuesta con el modelo local. */
+  mountNexi(app, { config, requireAuth, h, fail, logger });
 
   /* ---------- administrador ---------- */
   const trivia = mountTrivia(app, { repo, requireAuth, h, fail });
