@@ -35,4 +35,4 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
-      - run: TZ=America/Bogota npm test
+      - run: npm test
